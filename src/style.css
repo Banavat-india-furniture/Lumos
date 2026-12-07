@@ -1,0 +1,12 @@
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px system-ui, sans-serif; color: #222; background: #f4f2ee; }
+.app { display: grid; grid-template-columns: 280px 1fr 240px; height: 100vh; }
+.panel { padding: 16px; overflow-y: auto; background: #fff; display: flex; flex-direction: column; gap: 12px; }
+h1 { margin: 0; font-size: 20px; } h2 { margin: 0; font-size: 16px; }
+label { display: flex; flex-direction: column; gap: 4px; }
+.row { display: flex; gap: 6px; align-items: center; }
+.row input[type=range] { flex: 1; } .row input[type=number] { width: 72px; }
+.view { position: relative; }
+.status { position: absolute; top: 12px; left: 12px; background: #fff; padding: 6px 10px; border-radius: 4px; }
+.part { display: flex; flex-direction: column; gap: 4px; padding-bottom: 8px; border-bottom: 1px solid #eee; }
+button { padding: 6px 10px; cursor: pointer; }
