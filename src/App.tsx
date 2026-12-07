@@ -8,9 +8,21 @@ import { defaults, type Params } from "./lamps/types";
 import type { BuiltPart } from "./cad/build";
 import { to3MF } from "./export/threemf";
 
+const hasWebGL = !!document.createElement("canvas").getContext("webgl2");
 const worker = new Worker(new URL("./cad/worker.ts", import.meta.url), { type: "module" });
 
-function download(data: Blob | Uint8Array, name: string) {
+type Downloads = { save(r: { filename: string; data: Blob | Uint8Array }): Promise<unknown> };
+const claudeApi = (window as unknown as { claude?: { use(n: string): Promise<unknown> } }).claude;
+const downloadsNs = claudeApi?.use("downloads") as Promise<Downloads | null> | undefined;
+
+// Inside the claude.ai artifact, direct downloads are blocked and only .zip of our formats is allowed.
+async function download(data: Blob | Uint8Array, name: string) {
+  const dl = await downloadsNs;
+  if (dl) {
+    if (name.endsWith(".zip")) return dl.save({ filename: name, data });
+    const bytes = data instanceof Blob ? new Uint8Array(await data.arrayBuffer()) : data;
+    return dl.save({ filename: `${name}.zip`, data: zipSync({ [name]: bytes }) });
+  }
   const a = document.createElement("a");
   a.href = URL.createObjectURL(data instanceof Blob ? data : new Blob([data as BlobPart]));
   a.download = name;
@@ -58,6 +70,8 @@ export default function App() {
   }, [typeId, params]);
 
   const base = `${typeId}`;
+  const save = (data: Blob | Uint8Array, name: string) =>
+    download(data, name).catch((e) => setStatus(`Download not saved: ${e?.message ?? e?.code ?? e}`));
   const zipAll = () => {
     Promise.all(parts.flatMap((p) => [p.step, p.stl].map((b) => b.arrayBuffer()))).then((bufs) => {
       const files: Record<string, Uint8Array> = { [`${base}.3mf`]: to3MF(parts) };
@@ -65,7 +79,7 @@ export default function App() {
         files[`${base}-${p.name}.step`] = new Uint8Array(bufs[2 * i]);
         files[`${base}-${p.name}.stl`] = new Uint8Array(bufs[2 * i + 1]);
       });
-      download(zipSync(files), `${base}.zip`);
+      save(zipSync(files), `${base}.zip`);
     });
   };
 
@@ -92,6 +106,7 @@ export default function App() {
         ))}
       </aside>
       <main className="view">
+        {hasWebGL ? (
         <Canvas camera={{ position: [250, -250, 220], up: [0, 0, 1], far: 5000 }}>
           <ambientLight intensity={0.5} />
           <directionalLight position={[200, -300, 400]} intensity={1.5} />
@@ -99,6 +114,7 @@ export default function App() {
           {parts.map((p) => <PartMesh key={p.name} part={p} />)}
           <OrbitControls makeDefault />
         </Canvas>
+        ) : <div className="status" style={{ top: 52 }}>3D preview needs WebGL, which this browser has off. Parameters and exports still work.</div>}
         {status && <div className="status" role="status">{status}</div>}
       </main>
       <aside className="panel">
@@ -108,9 +124,9 @@ export default function App() {
             <strong>{p.name}</strong>
             <small>{size(p)} mm</small>
             <div className="row">
-              <button onClick={() => download(p.step, `${base}-${p.name}.step`)}>STEP</button>
-              <button onClick={() => download(p.stl, `${base}-${p.name}.stl`)}>STL</button>
-              <button onClick={() => download(to3MF([p]), `${base}-${p.name}.3mf`)}>3MF</button>
+              <button onClick={() => save(p.step, `${base}-${p.name}.step`)}>STEP</button>
+              <button onClick={() => save(p.stl, `${base}-${p.name}.stl`)}>STL</button>
+              <button onClick={() => save(to3MF([p]), `${base}-${p.name}.3mf`)}>3MF</button>
             </div>
           </div>
         ))}
