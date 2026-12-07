@@ -5,7 +5,7 @@ import { BufferAttribute, BufferGeometry } from "three";
 import { zipSync } from "fflate";
 import { lampById, lampTypes } from "./lamps";
 import { defaults, type Params } from "./lamps/types";
-import type { BuiltPart } from "./cad/build";
+import type { ExportPart, PreviewPart } from "./cad/build";
 import { to3MF } from "./export/threemf";
 import { DIM_LABELS, HOLDERS, MOUNT_DIMS, MOUNT_LABELS, PRINTERS, type Dims, type FitCtx, type Mount } from "./hardware/library";
 
@@ -24,6 +24,22 @@ function loadHw(): HwState {
 
 const hasWebGL = !!document.createElement("canvas").getContext("webgl2");
 const worker = new Worker(new URL("./cad/worker.ts", import.meta.url), { type: "module" });
+type Job = { typeId: string; params: Params; ctx: FitCtx };
+const waiting = new Map<number, { ok: (v: never) => void; fail: (e: Error) => void }>();
+let nextId = 0;
+worker.onmessage = (e) => {
+  const w = waiting.get(e.data.id);
+  waiting.delete(e.data.id);
+  if (e.data.error) w?.fail(new Error(e.data.error));
+  else w?.ok(e.data.result as never);
+};
+function call<T>(kind: "preview" | "export", job: Job): Promise<T> {
+  const id = ++nextId;
+  return new Promise<T>((ok, fail) => {
+    waiting.set(id, { ok: ok as (v: never) => void, fail });
+    worker.postMessage({ id, kind, ...job });
+  });
+}
 
 type Downloads = { save(r: { filename: string; data: Blob | Uint8Array }): Promise<unknown> };
 const claudeApi = (window as unknown as { claude?: { use(n: string): Promise<unknown> } }).claude;
@@ -44,7 +60,7 @@ async function download(data: Blob | Uint8Array, name: string) {
   URL.revokeObjectURL(a.href);
 }
 
-function PartMesh({ part }: { part: BuiltPart }) {
+function PartMesh({ part }: { part: PreviewPart }) {
   const geo = useMemo(() => {
     const g = new BufferGeometry();
     g.setAttribute("position", new BufferAttribute(new Float32Array(part.vertices), 3));
@@ -60,22 +76,23 @@ function PartMesh({ part }: { part: BuiltPart }) {
   );
 }
 
-// Re-frame the camera whenever the parts change (a 30 mm coupon and a 1.5 m floor lamp both fill the view).
-function FitView({ parts }: { parts: BuiltPart[] }) {
+// Re-frame the camera when the lamp type or mount changes, not on every slider tick (that would fight the user's orbit).
+function FitView({ fitKey, ready }: { fitKey: string; ready: boolean }) {
   const bounds = useBounds();
-  useEffect(() => { if (parts.length) bounds.refresh().fit(); }, [parts, bounds]);
+  useEffect(() => { if (ready) bounds.refresh().fit(); }, [fitKey, ready, bounds]);
   return null;
 }
 
-const size = (p: BuiltPart) => p.bbox[1].map((v, i) => (v - p.bbox[0][i]).toFixed(1)).join(" × ");
+const size = (p: PreviewPart) => p.bbox[1].map((v, i) => (v - p.bbox[0][i]).toFixed(1)).join(" × ");
 
 export default function App() {
   const [typeId, setTypeId] = useState(lampTypes[0].id);
   const type = lampById(typeId);
   const [params, setParams] = useState<Params>(() => defaults(type));
-  const [parts, setParts] = useState<BuiltPart[]>([]);
+  const [parts, setParts] = useState<PreviewPart[]>([]);
   const [status, setStatus] = useState("Loading CAD kernel…");
-  const reqId = useRef(0);
+  const busy = useRef(false);
+  const pending = useRef<Job | null>(null);
   const [hw, setHw] = useState<HwState>(loadHw);
   useEffect(() => { try { localStorage.setItem(HW_KEY, JSON.stringify(hw)); } catch { /* storage off: settings last this visit only */ } }, [hw]);
   const holder = HOLDERS.find((h) => h.id === hw.holderId)!;
@@ -87,32 +104,45 @@ export default function App() {
   const setDim = (k: keyof Dims, v: number) =>
     setHw({ ...hw, overrides: { ...hw.overrides, [holder.id]: { ...hw.overrides[holder.id], [k]: v } } });
 
-  useEffect(() => {
-    const id = ++reqId.current;
-    setStatus("Building…");
-    const t = setTimeout(() => worker.postMessage({ id, typeId, params, ctx }), 150);
-    worker.onmessage = (e) => {
-      if (e.data.id !== reqId.current) return; // stale result
-      if (e.data.error) { setParts([]); return setStatus(`Error: ${e.data.error}`); } // never leave stale parts exportable
-      setParts(e.data.parts);
-      setStatus("");
-    };
-    return () => clearTimeout(t);
-  }, [typeId, params, ctx]);
+  // At most one preview build in flight; while it runs only the newest slider value is kept, so nothing queues up.
+  const runPreview = (job: Job) => {
+    if (busy.current) { pending.current = job; return; }
+    busy.current = true;
+    call<PreviewPart[]>("preview", job)
+      .then((p) => { setParts(p); setStatus(""); }) // show every finished step: it is newer than what is on screen
+      .catch((e) => { if (!pending.current) { setParts([]); setStatus(`Error: ${e.message}`); } }) // never leave stale parts exportable
+      .finally(() => {
+        busy.current = false;
+        const next = pending.current;
+        pending.current = null;
+        if (next) runPreview(next);
+      });
+  };
+  useEffect(() => runPreview({ typeId, params, ctx }), [typeId, params, ctx]);
 
   const base = `${typeId}`;
   const save = (data: Blob | Uint8Array, name: string) =>
     download(data, name).catch((e) => setStatus(`Download not saved: ${e?.message ?? e?.code ?? e}`));
-  const zipAll = () => {
-    Promise.all(parts.flatMap((p) => [p.step, p.stl].map((b) => b.arrayBuffer()))).then((bufs) => {
-      const files: Record<string, Uint8Array> = { [`${base}.3mf`]: to3MF(parts) };
-      parts.forEach((p, i) => {
-        files[`${base}-${p.name}.step`] = new Uint8Array(bufs[2 * i]);
-        files[`${base}-${p.name}.stl`] = new Uint8Array(bufs[2 * i + 1]);
-      });
+  const withFiles = (use: (files: ExportPart[]) => void) => {
+    setStatus("Preparing files…");
+    call<ExportPart[]>("export", { typeId, params, ctx })
+      .then((f) => { setStatus(""); use(f); })
+      .catch((e) => setStatus(`Error: ${e.message}`));
+  };
+  const savePart = (name: string, fmt: "step" | "stl" | "3mf") =>
+    withFiles((files) => {
+      const f = files.find((x) => x.name === name)!;
+      save(fmt === "3mf" ? to3MF([f]) : f[fmt], `${base}-${name}.${fmt}`);
+    });
+  const zipAll = () =>
+    withFiles(async (ex) => {
+      const files: Record<string, Uint8Array> = { [`${base}.3mf`]: to3MF(ex) };
+      for (const p of ex) {
+        files[`${base}-${p.name}.step`] = new Uint8Array(await p.step.arrayBuffer());
+        files[`${base}-${p.name}.stl`] = new Uint8Array(await p.stl.arrayBuffer());
+      }
       save(zipSync(files), `${base}.zip`);
     });
-  };
 
   return (
     <div className="app">
@@ -177,7 +207,7 @@ export default function App() {
           <ambientLight intensity={0.5} />
           <directionalLight position={[200, -300, 400]} intensity={1.5} />
           <gridHelper args={[400, 40]} rotation={[Math.PI / 2, 0, 0]} />
-          <Bounds margin={1.4} maxDuration={0.3}>{parts.map((p) => <PartMesh key={p.name} part={p} />)}<FitView parts={parts} /></Bounds>
+          <Bounds margin={1.4} maxDuration={0.3}>{parts.map((p) => <PartMesh key={p.name} part={p} />)}<FitView fitKey={`${typeId}|${hw.holderId}|${hw.mount}`} ready={parts.length > 0} /></Bounds>
           <OrbitControls makeDefault />
         </Canvas>
         ) : <div className="status" style={{ top: 52 }}>3D preview needs WebGL, which this browser has off. Parameters and exports still work.</div>}
@@ -190,9 +220,9 @@ export default function App() {
             <strong>{p.name}</strong>
             <small>{size(p)} mm</small>
             <div className="row">
-              <button onClick={() => save(p.step, `${base}-${p.name}.step`)}>STEP</button>
-              <button onClick={() => save(p.stl, `${base}-${p.name}.stl`)}>STL</button>
-              <button onClick={() => save(to3MF([p]), `${base}-${p.name}.3mf`)}>3MF</button>
+              <button onClick={() => savePart(p.name, "step")}>STEP</button>
+              <button onClick={() => savePart(p.name, "stl")}>STL</button>
+              <button onClick={() => savePart(p.name, "3mf")}>3MF</button>
             </div>
           </div>
         ))}
