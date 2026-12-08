@@ -4,6 +4,7 @@ import type { FitCtx } from "../hardware/library";
 import { innerRadius, shadeRadius, bulgeShapeOptions, patternOptions, reliefOptions, shadeBottomMinR, shadeExtent, shadeOptions, SIDES, sidesOptions, tierShapeOptions, waveOptions, type ShadeParams } from "../shapes/shade";
 import { spider } from "../shapes/solids";
 import type { Param, Params } from "./types";
+import { FILAMENTS } from "../catalogue/filaments";
 
 /**
  * Form tools for one surface (shade or decorative base). `k` maps a form field to its param key, so the shade keeps
@@ -74,6 +75,8 @@ export const shadeParams: Param[] = [
   { group: "Shade pattern (holes print walled)", key: "holeTop", label: "Hole size, top row", min: 10, max: 85, step: 1, default: 55, unit: "%", show: (p) => p.pattern > 0 },
   { group: "Shade pattern (holes print walled)", key: "stagger", label: "Layout", min: 0, max: 1, step: 1, default: 1, options: ["Grid", "Staggered"], show: (p) => p.pattern > 0 },
   { group: "Shade pattern (holes print walled)", key: "band", label: "Solid rim at each end", min: 3, max: 40, step: 0.5, default: 10, unit: "mm", show: (p) => p.pattern > 0 },
+  { group: "Filament colours (preview)", key: "shadeColour", label: "Shade", min: 0, max: FILAMENTS.length - 1, step: 1, default: 0, options: FILAMENTS.map((f) => f.name) },
+  { group: "Filament colours (preview)", key: "baseColour", label: "Base & other parts", min: 0, max: FILAMENTS.length - 1, step: 1, default: 0, options: FILAMENTS.map((f) => f.name) },
 ];
 
 export const shadeOf = (p: Params): ShadeParams => ({

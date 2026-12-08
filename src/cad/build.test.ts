@@ -223,3 +223,13 @@ test("bulb check warns when the shade hugs the bulb or the open end is too small
   expect(t.warn!(defaults(t), defaultCtx())).toEqual([]);
   expect(t.warn!({ ...defaults(t), shadeEndD: 70, shadeOpenD: 50, bulge: 0 }, defaultCtx()).length).toBe(2);
 });
+
+test("sunk holder: insert becomes a cup and the spider drops by the recess", () => {
+  const t = table(), p = { ...defaults(t), baseStyle: 1, baseTopD: 70, baseRecess: 30 };
+  const [ins, sp] = buildLamp(t.id, p, defaultCtx());
+  expect(watertight(ins.triangles, ins.vertices)).toBe(true);
+  expect(ins.bbox[1][2] - ins.bbox[0][2]).toBeCloseTo(30 + 5, 1);
+  const [, sp0] = buildLamp(t.id, { ...p, baseRecess: 0 }, defaultCtx());
+  expect(sp0.pose!.at![2] - sp.pose!.at![2]).toBeCloseTo(30);
+  expect(() => buildLamp(t.id, { ...p, baseTopD: 50 }, defaultCtx())).toThrow(/at least/);
+}, 60_000);

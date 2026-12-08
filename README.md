@@ -18,3 +18,21 @@ Multi-part lamps (`src/shapes/joint.ts`): pieces taller than the printer's max h
 Sample importer (`src/sample/`): load an STL, 3MF or STEP sample shade. `analyze()` slices it at 120 heights × 360 angles, finds the exact outer and inner radius on each ray, then fits the shade model `r(θ, z)` (`shapes/shade.ts`): end Ø and bulge by least squares, ribs as the strongest angular harmonic, twist from that harmonic's phase drift with height, and wall from the inner surface. It reports the fit error. Fitted values can be applied to any lamp with a shade or saved as presets (localStorage `lumos.samples.v1`).
 
 Perforated shades (`perforatedMesh` in `src/shapes/shade.ts`): holes (round, hex, diamond, oval slot) on a grid or staggered lattice with a bottom-to-top size gradient and solid rims, meshed directly in JS on a shared (θ, z) lattice, so it is watertight and instant. A pattern always prints walled. STEP export stays the exact outer form without holes.
+
+Form tools (`src/shapes/shade.ts`): every shade, and the formed table base, is `r(θ,z) = profile(z)·section(θ) + ribs + relief`.
+- Profile: end Ø plus a bulge with position and shape (sine, round, straight → globe, onion, dome, diamond, hourglass with a negative bulge). It adds stacked tiers (bubble, zigzag, saw, step) and a foot, neck and top collar (with flare).
+- Section: round or a 3–12-sided polygon, with corner rounding and rotation.
+- Ribs: flute, pleat, tooth, groove or scallop, with duty, twist, depth that optionally scales with radius, and an optional height band.
+- Relief (embossed, no holes): diamonds, scales, chevron, bands or studs.
+- The walled inner surface is an erosion of the outer one, so sharp ledges keep their full wall.
+- Warnings flag a bulb closer than 5 mm to the shade, or an opening narrower than the bulb.
+
+Table bases (`src/lamps/tableLamp.ts`):
+- **Plain:** exact CAD, as before.
+- **Formed:** a decorative mesh shell with a cable notch. An exact CAD mount insert slip-fits its top opening; the holder can be sunk into it.
+- **Tripod:** an exact CAD hub with angled sockets, plus printed legs or wooden dowels.
+
+Catalogue (`src/catalogue/`): all 72 Lumonex 2026 designs (LX-01 to LX-72) are presets in S/M/L/XL sizes, with filament preview colours.
+- Proportions were matched by eye from the catalogue photos.
+- Every value stays editable afterwards.
+- Fit-critical diameters (mount opening, hub) never shrink below their M size.

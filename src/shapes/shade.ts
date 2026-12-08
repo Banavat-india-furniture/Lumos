@@ -138,8 +138,10 @@ export function shadeRadius(p: ShadeParams) {
 }
 
 /** Inner (walled) surface: the outer surface eroded by the wall, so ledges, steps and fins keep a real wall thickness. */
+const innerSmooth = (p: ShadeParams) => !(p.footH || p.neckH || p.collarH || p.tiers || (p.ribs > 0 && (p.wave ?? 0) > 0) || (p.relief ?? 0) > 0 || (p.sides ?? 0) >= 3);
+
 export function innerRadius(p: ShadeParams, R = shadeRadius(p)) {
-  const w = p.wall, smooth = !(p.footH || p.neckH || p.collarH || p.tiers || (p.ribs > 0 && (p.wave ?? 0) > 0) || (p.relief ?? 0) > 0 || (p.sides ?? 0) >= 3);
+  const w = p.wall, smooth = innerSmooth(p);
   if (smooth) return (th: number, z: number) => R(th, z) - w;
   return (th: number, z: number) => {
     const r0 = R(th, z), dt = w / Math.max(5, r0);
@@ -175,11 +177,20 @@ export function checkShade(p: ShadeParams) {
 }
 
 function resolution(p: ShadeParams) {
-  const sharp = p.ribs > 0 && (p.wave ?? 0) > 0, rel = (p.relief ?? 0) > 0;
-  const nt = Math.max(96, p.ribs * (sharp ? 16 : 12), rel ? Math.round(p.reliefCols ?? 16) * 10 : 0, (p.sides ?? 0) * 24);
-  const ledges = p.footH || p.neckH || p.collarH || p.tiers;
-  const nz = Math.max(24, Math.round(p.height / (ledges ? 1 : 1.5)), rel ? Math.round(p.reliefRows ?? 10) * 10 : 0, (p.tiers ?? 0) * 24);
-  return { nt: Math.min(960, nt), nz: Math.min(480, nz) };
+  const w = p.wave ?? 0, rel = (p.relief ?? 0) > 0;
+  // points per rib: flutes are smooth (normals do the rest), untwisted pleats need only peak and valley, teeth need their edges
+  const per = w === 0 ? (p.ribs <= 40 ? 12 : 8) : w === 1 ? (p.twist ? 8 : 6) : w === 4 ? 8 : 10;
+  const nt = Math.max(96, p.ribs * per, rel ? Math.round(p.reliefCols ?? 16) * 8 : 0, (p.sides ?? 0) * 24);
+  const nz = Math.max(24, Math.round(p.height / 1.5), rel ? Math.round(p.reliefRows ?? 10) * 8 : 0, (p.tiers ?? 0) * 24);
+  return { nt: Math.min(720, nt), nz: Math.min(400, nz) };
+}
+
+/** Row heights: uniform, plus a row just under each foot / neck / collar edge so those steps stay crisp. */
+function levels(p: ShadeParams, nz: number) {
+  const H = p.height, zs = Array.from({ length: nz + 1 }, (_, k) => (H * k) / nz);
+  const fH = p.footH ?? 0, nH = p.neckH ?? 0, cH = p.collarH ?? 0;
+  for (const e of [fH, fH + nH, H - cH]) if (e > 0.2 && e < H - 0.2 && (e !== H - cH || cH > 0) && (e !== fH || fH > 0) && (e !== fH + nH || nH > 0)) zs.push(e - 0.05, e);
+  return [...new Set(zs.map((z) => Math.round(z * 1000) / 1000))].sort((a, b) => a - b);
 }
 
 /** Cable notch in the bottom edge: an arch `w` mm wide and `h` mm high centred on θ = 0 (base shells). */
@@ -188,22 +199,37 @@ export type Notch = { w: number; h: number };
 export function shadeMesh(p: ShadeParams, notch?: Notch): Mesh {
   checkShade(p);
   if (perforated(p)) return perforatedMesh(p);
-  const R = shadeRadius(p), Ri = innerRadius(p, R);
+  const R = shadeRadius(p);
   const half = notch ? notch.w / 2 / Math.max(10, p.bottomD / 2) : 0; // angular half-width at the bottom radius
   const z0 = (th: number) => { const a = Math.abs(Math.atan2(Math.sin(th), Math.cos(th))); return notch && a < half ? notch.h * Math.sqrt(1 - (a / half) ** 2) : 0; };
-  const { nt, nz } = resolution(p);
+  const { nt } = resolution(p), zs = levels(p, resolution(p).nz), nz = zs.length - 1;
   const vertices: number[] = [];
   const triangles: number[] = [];
-  const ring = (dr: number) => {
+  // Outer radius on the grid, once; the walled inner surface is a min-filter of it (erosion by the wall).
+  const TH = Array.from({ length: nt }, (_, i) => (2 * Math.PI * i) / nt);
+  const Z = (k: number, i: number) => { const zb = z0(TH[i]); return zb + ((p.height - zb) * zs[k]) / p.height; };
+  const Ro = zs.map((_, k) => Float64Array.from(TH, (th, i) => R(th, Z(k, i))));
+  const ring = (rad: Float64Array[]) => {
     const start = vertices.length / 3;
-    for (let k = 0; k <= nz; k++) {
-      for (let i = 0; i < nt; i++) {
-        const th = (2 * Math.PI * i) / nt, zb = z0(th), z = zb + ((p.height - zb) * k) / nz;
-        const r = dr ? Ri(th, z) : R(th, z);
-        vertices.push(r * Math.cos(th), r * Math.sin(th), z);
-      }
-    }
+    for (let k = 0; k <= nz; k++)
+      for (let i = 0; i < nt; i++) { const r = rad[k][i], th = TH[i]; vertices.push(r * Math.cos(th), r * Math.sin(th), Z(k, i)); }
     return start;
+  };
+  const innerGrid = () => {
+    const w = p.wall;
+    if (innerSmooth(p)) return Ro.map((row) => row.map((r) => r - w));
+    const rowMin = Ro.map((row) => {
+      let rmin = Infinity;
+      for (const r of row) rmin = Math.min(rmin, r);
+      const a = Math.min(Math.floor(nt / 4), Math.ceil(w / (Math.max(5, rmin) * ((2 * Math.PI) / nt))));
+      return Float64Array.from(row, (_, i) => { let m = Infinity; for (let j = -a; j <= a; j++) m = Math.min(m, row[(i + j + nt) % nt]); return m; });
+    });
+    return zs.map((z, k) => {
+      let k0 = k, k1 = k;
+      while (k0 > 0 && z - zs[k0 - 1] <= w) k0--;
+      while (k1 < nz && zs[k1 + 1] - z <= w) k1++;
+      return Float64Array.from(rowMin[k], (_, i) => { let m = Infinity; for (let q = k0; q <= k1; q++) m = Math.min(m, rowMin[q][i]); return m - w; });
+    });
   };
   const at = (s: number, k: number, i: number) => s + k * nt + (i % nt);
   // Quad strip between rows; `out` picks winding so normals face away from the material.
@@ -215,10 +241,10 @@ export function shadeMesh(p: ShadeParams, notch?: Notch): Mesh {
         else triangles.push(a, c, b, a, d, c);
       }
   };
-  const outer = ring(0);
+  const outer = ring(Ro);
   surface(outer, true);
   if (p.style === 1) {
-    const inner = ring(p.wall);
+    const inner = ring(innerGrid());
     surface(inner, false);
     for (let i = 0; i < nt; i++) {
       // bottom and top annuli join outer and inner rows

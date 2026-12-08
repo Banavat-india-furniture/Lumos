@@ -24,14 +24,22 @@ export function spider(hubR: number, ringR: number, h: number, hubH: number): Sh
 export function shadeLoft(p: ShadeParams): Shape3D {
   const R = shadeRadius(p);
   const ledges = p.footH || p.neckH || p.collarH || p.tiers;
-  const n = Math.min(160, Math.max(16, Math.round(p.height / (ledges ? 3 : 8)), (p.tiers ?? 0) * 8)), pts = Math.min(360, Math.max(48, p.ribs * ((p.wave ?? 0) > 0 ? 10 : 6), (p.sides ?? 0) * 12));
-  const sk = Array.from({ length: n + 1 }, (_, k) => {
-    const z = (p.height * k) / n;
-    const ring = Array.from({ length: pts }, (_, i) => {
-      const th = (2 * Math.PI * i) / pts;
-      return [R(th, z) * Math.cos(th), R(th, z) * Math.sin(th)] as [number, number];
+  const n = Math.min(100, Math.max(16, Math.round(p.height / (ledges ? 3 : 8)), (p.tiers ?? 0) * 8)), pts = Math.min(240, Math.max(48, p.ribs * ((p.wave ?? 0) > 0 ? 10 : 6), (p.sides ?? 0) * 12));
+  const loft = (cfg?: { tolerance: number; degMax: number }) => {
+    const sk = Array.from({ length: n + 1 }, (_, k) => {
+      const z = (p.height * k) / n;
+      const ring = Array.from({ length: pts }, (_, i) => {
+        const th = (2 * Math.PI * i) / pts;
+        return [R(th, z) * Math.cos(th), R(th, z) * Math.sin(th)] as [number, number];
+      });
+      return drawPointsInterpolation(ring, cfg, { closeShape: true }).sketchOnPlane("XY", z) as Sketch;
     });
-    return drawPointsInterpolation(ring, undefined, { closeShape: true }).sketchOnPlane("XY", z) as Sketch;
-  });
-  return sk[0].loftWith(sk.slice(1), { ruled: false }) as Shape3D;
+    return sk[0].loftWith(sk.slice(1), { ruled: false }) as Shape3D;
+  };
+  try {
+    return loft();
+  } catch {
+    // OCC's default interpolation crashes on some rings (e.g. 16 ribs, Ø140); an explicit cubic fit is ~10× slower but works
+    return loft({ tolerance: 0.05, degMax: 3 });
+  }
 }

@@ -5,6 +5,8 @@ import { BufferAttribute, BufferGeometry } from "three";
 import { zipSync } from "fflate";
 import { lampById, lampTypes } from "./lamps";
 import { defaults, type Param, type Params } from "./lamps/types";
+import { look } from "./catalogue/filaments";
+import { CataloguePanel } from "./catalogue/CataloguePanel";
 import type { ExportPart, PreviewPart } from "./cad/build";
 import type { Pose, Vec3 } from "./lamps/types";
 import { to3MF } from "./export/threemf";
@@ -77,7 +79,8 @@ async function download(data: Blob | Uint8Array, name: string) {
 
 type Shown = PreviewPart & { scale: Vec3 };
 
-function PartMesh({ part }: { part: Shown }) {
+function PartMesh({ part, colour }: { part: Shown; colour: number }) {
+  const m = look(colour);
   const geo = useMemo(() => {
     const g = new BufferGeometry();
     g.setAttribute("position", new BufferAttribute(new Float32Array(part.vertices), 3));
@@ -91,7 +94,7 @@ function PartMesh({ part }: { part: Shown }) {
   return (
     <group position={pose.at ?? [0, 0, 0]} rotation={(pose.rot ? pose.rot.map((d) => (d * Math.PI) / 180) : [pose.flip ? Math.PI : 0, 0, 0]) as Vec3}>
       <mesh geometry={geo} scale={part.scale}>
-        <meshStandardMaterial color="#e8dcc4" roughness={0.6} side={2} />
+        <meshStandardMaterial key={m.transparent ? "t" : "o"} {...m} depthWrite={!m.transparent} side={2} />
       </mesh>
     </group>
   );
@@ -275,6 +278,7 @@ export default function App() {
             {lampTypes.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
           </select>
         </label>
+        <CataloguePanel apply={(t, p) => { setTypeId(t); setParams(p); setRefit((n) => n + 1); }} />
         {isDesigner && <DesignerPanel design={design} setDesign={setDesign} selected={selected} setSelected={setSelected} onReset={() => { setDesign(DEFAULT_DESIGN); setSelected(null); }} />}
         {groupsOf(type.params.filter((p) => !p.show || p.show(params))).map(([g, ps]) => (
           <details key={g} className="group" open={!/tiers|section|relief|pattern/.test(g)}>
@@ -346,7 +350,7 @@ export default function App() {
           <ambientLight intensity={0.5} />
           <directionalLight position={[200, -300, 400]} intensity={1.5} />
           <gridHelper args={[400, 40]} rotation={[Math.PI / 2, 0, 0]} />
-          <Bounds margin={1.4} maxDuration={0.3}>{parts.map((p) => <PartMesh key={p.name} part={p} />)}<FitView fitKey={`${typeId}|${hw.holderId}|${hw.mount}|${refit}`} count={parts.length} /></Bounds>
+          <Bounds margin={1.4} maxDuration={0.3}>{parts.map((p) => <PartMesh key={p.name} part={p} colour={(p.name === "shade" ? params.shadeColour : params.baseColour) ?? 0} />)}<FitView fitKey={`${typeId}|${hw.holderId}|${hw.mount}|${refit}`} count={parts.length} /></Bounds>
           {isDesigner && design.find((f) => f.id === selected) && <Ghost f={design.find((f) => f.id === selected)!} ctx={ctx} />}
           {overlay && <SampleGhost mesh={overlay} pose={meshParts.parts.find((p) => p.name === "shade")?.pose ?? {}} />}
           <OrbitControls makeDefault />
