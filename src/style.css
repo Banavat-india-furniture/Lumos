@@ -16,3 +16,5 @@ button { padding: 6px 10px; cursor: pointer; }
 details { display: flex; flex-direction: column; gap: 8px; }
 details > * + * { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 600; }
+.param { display: flex; flex-direction: column; gap: 8px; }
+.param h2 { margin-top: 8px; }

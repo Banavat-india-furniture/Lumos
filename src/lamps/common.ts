@@ -1,0 +1,44 @@
+import { makeCylinder, type Shape3D } from "replicad";
+import { applyFit, fit, fitRadius } from "../hardware/features";
+import type { FitCtx } from "../hardware/library";
+import { shadeBottomMinR, shadeOptions, type ShadeParams } from "../shapes/shade";
+import { spider } from "../shapes/solids";
+import type { Param, Params } from "./types";
+
+// Shade params shared by every lamp with a decorative shade. "Spider end" is where the shade hangs on the holder.
+export const shadeParams: Param[] = [
+  { group: "Shade", key: "shadeStyle", label: "Print style", min: 0, max: 1, step: 1, default: 0, options: shadeOptions },
+  { group: "Shade", key: "shadeH", label: "Height", min: 40, max: 400, step: 1, default: 180, unit: "mm" },
+  { group: "Shade", key: "shadeEndD", label: "Spider-end Ø", min: 60, max: 400, step: 1, default: 150, unit: "mm" },
+  { group: "Shade", key: "shadeOpenD", label: "Open-end Ø", min: 40, max: 400, step: 1, default: 110, unit: "mm" },
+  { group: "Shade", key: "bulge", label: "Bulge", min: -40, max: 60, step: 1, default: 15, unit: "mm" },
+  { group: "Shade", key: "ribs", label: "Ribs", min: 0, max: 60, step: 1, default: 24 },
+  { group: "Shade", key: "ribDepth", label: "Rib depth", min: 0, max: 15, step: 0.1, default: 3, unit: "mm" },
+  { group: "Shade", key: "twist", label: "Twist", min: -360, max: 360, step: 1, default: 45, unit: "°" },
+  { group: "Shade", key: "shadeWall", label: "Wall (walled style)", min: 0.8, max: 5, step: 0.1, default: 1.6, unit: "mm" },
+];
+
+export const shadeOf = (p: Params): ShadeParams => ({
+  height: p.shadeH, bottomD: p.shadeEndD, topD: p.shadeOpenD, bulge: p.bulge, ribs: p.ribs,
+  ribDepth: p.ribDepth, twist: p.twist, style: p.shadeStyle, wall: p.shadeWall,
+});
+
+const VASE_LINE = 0.5; // typical vase-mode line width: the spider ring must clear the printed wall
+export const SPIDER_H = 8;
+const HUB_H = 4;
+
+/** Ring radius of the spider that sits inside the shade's spider end. */
+export const spiderRingR = (p: Params, ctx: FitCtx) =>
+  shadeBottomMinR(shadeOf(p)) - (p.shadeStyle === 1 ? p.shadeWall : VASE_LINE) - ctx.printer.holeComp / 2 - 0.2;
+
+/** Spider: hub clamped by the holder's shade ring (or slipped over the body when the holder has no skirt). */
+export function makeSpider(p: Params, ctx: FitCtx): Shape3D {
+  const d = ctx.holder.dims;
+  const ringR = spiderRingR(p, ctx);
+  const ringCtx: FitCtx = { ...ctx, mount: "shade-ring" };
+  const holeR = d.skirt > 0 ? fitRadius(ringCtx) : (d.body + ctx.printer.holeComp) / 2;
+  const hubR = holeR + 5;
+  if (ringR - 3 < hubR + 2) throw new Error(`Shade spider end needs to be at least ${Math.ceil(2 * (hubR + 5 + 3))} mm for ${ctx.holder.label}`);
+  const s = spider(hubR, ringR, SPIDER_H, HUB_H);
+  return d.skirt > 0 ? applyFit(s, fit(ringCtx, HUB_H)) : s.cut(makeCylinder(holeR, HUB_H + 2, [0, 0, -1]));
+}

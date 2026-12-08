@@ -6,6 +6,7 @@ import { zipSync } from "fflate";
 import { lampById, lampTypes } from "./lamps";
 import { defaults, type Params } from "./lamps/types";
 import type { ExportPart, PreviewPart } from "./cad/build";
+import type { Pose, Vec3 } from "./lamps/types";
 import { to3MF } from "./export/threemf";
 import { DIM_LABELS, HOLDERS, MOUNT_DIMS, MOUNT_LABELS, PRINTERS, type Dims, type FitCtx, type Mount } from "./hardware/library";
 
@@ -60,36 +61,48 @@ async function download(data: Blob | Uint8Array, name: string) {
   URL.revokeObjectURL(a.href);
 }
 
-function PartMesh({ part }: { part: PreviewPart }) {
+type Shown = PreviewPart & { scale: Vec3 };
+
+function PartMesh({ part }: { part: Shown }) {
   const geo = useMemo(() => {
     const g = new BufferGeometry();
     g.setAttribute("position", new BufferAttribute(new Float32Array(part.vertices), 3));
-    g.setAttribute("normal", new BufferAttribute(new Float32Array(part.normals), 3));
     g.setIndex(part.triangles);
+    if (part.normals) g.setAttribute("normal", new BufferAttribute(new Float32Array(part.normals), 3));
+    else g.computeVertexNormals();
     return g;
-  }, [part]);
+  }, [part.vertices, part.triangles, part.normals]);
   useEffect(() => () => geo.dispose(), [geo]);
+  const pose: Pose = part.pose ?? {};
   return (
-    <mesh geometry={geo}>
-      <meshStandardMaterial color="#e8dcc4" roughness={0.6} side={2} />
-    </mesh>
+    <group position={pose.at ?? [0, 0, 0]} rotation={[pose.flip ? Math.PI : 0, 0, 0]}>
+      <mesh geometry={geo} scale={part.scale}>
+        <meshStandardMaterial color="#e8dcc4" roughness={0.6} side={2} />
+      </mesh>
+    </group>
   );
 }
 
+function bboxOf(v: number[]): [number[], number[]] {
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < v.length; i++) { const a = i % 3; if (v[i] < lo[a]) lo[a] = v[i]; if (v[i] > hi[a]) hi[a] = v[i]; }
+  return [lo, hi];
+}
+
 // Re-frame the camera when the lamp type or mount changes, not on every slider tick (that would fight the user's orbit).
-function FitView({ fitKey, ready }: { fitKey: string; ready: boolean }) {
+function FitView({ fitKey, count }: { fitKey: string; count: number }) {
   const bounds = useBounds();
-  useEffect(() => { if (ready) bounds.refresh().fit(); }, [fitKey, ready, bounds]);
+  useEffect(() => { if (count) bounds.refresh().fit(); }, [fitKey, count, bounds]); // count: exact parts arrive after the instant mesh ones
   return null;
 }
 
-const size = (p: PreviewPart) => p.bbox[1].map((v, i) => (v - p.bbox[0][i]).toFixed(1)).join(" × ");
+const size = (p: Shown) => p.bbox[1].map((v, i) => ((v - p.bbox[0][i]) * p.scale[i]).toFixed(1)).join(" × ");
 
 export default function App() {
   const [typeId, setTypeId] = useState(lampTypes[0].id);
   const type = lampById(typeId);
   const [params, setParams] = useState<Params>(() => defaults(type));
-  const [parts, setParts] = useState<PreviewPart[]>([]);
+  const [exact, setExact] = useState<{ job: Job; parts: PreviewPart[] } | null>(null);
   const [status, setStatus] = useState("Loading CAD kernel…");
   const busy = useRef(false);
   const pending = useRef<Job | null>(null);
@@ -109,8 +122,8 @@ export default function App() {
     if (busy.current) { pending.current = job; return; }
     busy.current = true;
     call<PreviewPart[]>("preview", job)
-      .then((p) => { setParts(p); setStatus(""); }) // show every finished step: it is newer than what is on screen
-      .catch((e) => { if (!pending.current) { setParts([]); setStatus(`Error: ${e.message}`); } }) // never leave stale parts exportable
+      .then((p) => { setExact({ job, parts: p }); setStatus(""); }) // show every finished step: it is newer than what is on screen
+      .catch((e) => { if (!pending.current) { setExact(null); setStatus(`Error: ${e.message}`); } }) // never leave stale parts exportable
       .finally(() => {
         busy.current = false;
         const next = pending.current;
@@ -120,7 +133,32 @@ export default function App() {
   };
   useEffect(() => runPreview({ typeId, params, ctx }), [typeId, params, ctx]);
 
-  const base = `${typeId}`;
+  // Decorative parts are plain JS meshes: rebuilt synchronously on every tick, so they never lag.
+  const meshParts = useMemo(() => {
+    try {
+      return { parts: (type.meshParts?.(params, ctx) ?? []).map((m) => ({ name: m.name, pose: m.pose, vertices: m.mesh.vertices, triangles: m.mesh.triangles, bbox: bboxOf(m.mesh.vertices) })), error: "" };
+    } catch (e) {
+      return { parts: [], error: (e as Error).message };
+    }
+  }, [type, params, ctx]);
+
+  // Exact parts lag the slider by one kernel build; until it lands, stretch the last mesh by the estimated size change.
+  const stretch = (name: string): Vec3 => {
+    if (!exact || exact.job.typeId !== typeId || !type.size) return [1, 1, 1];
+    try {
+      const [a, b] = [type.size(exact.job.params, exact.job.ctx)[name], type.size(params, ctx)[name]];
+      return a && b ? (a.map((v, i) => (v > 0 && b[i] > 0 ? b[i] / v : 1)) as Vec3) : [1, 1, 1];
+    } catch {
+      return [1, 1, 1];
+    }
+  };
+  const error = meshParts.error || (status.startsWith("Error") ? status : "");
+  const parts: Shown[] = error ? [] : [
+    ...(exact && exact.job.typeId === typeId ? exact.parts : []).map((p) => ({ ...p, scale: stretch(p.name) })),
+    ...meshParts.parts.map((p) => ({ ...p, scale: [1, 1, 1] as Vec3 })),
+  ];
+
+  const base = `${typeId}-${hw.holderId}-${hw.mount}`;
   const save = (data: Blob | Uint8Array, name: string) =>
     download(data, name).catch((e) => setStatus(`Download not saved: ${e?.message ?? e?.code ?? e}`));
   const withFiles = (use: (files: ExportPart[]) => void) => {
@@ -154,9 +192,19 @@ export default function App() {
             {lampTypes.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
           </select>
         </label>
-        {type.params.map((p) => (
-          <label key={p.key}>
-            {p.label} ({p.unit})
+        {type.params.map((p, i) => (
+          <div key={p.key} className="param">
+          {p.group && p.group !== type.params[i - 1]?.group && <h2>{p.group}</h2>}
+          {p.options ? (
+            <label>
+              {p.label}
+              <select value={params[p.key]} onChange={(e) => setParams({ ...params, [p.key]: +e.target.value })}>
+                {p.options.map((o, v) => <option key={o} value={v}>{o}</option>)}
+              </select>
+            </label>
+          ) : (
+          <label>
+            {p.label}{p.unit ? ` (${p.unit})` : ""}
             <div className="row">
               <input type="range" min={p.min} max={p.max} step={p.step} value={params[p.key]}
                 onChange={(e) => setParams({ ...params, [p.key]: +e.target.value })} />
@@ -164,6 +212,8 @@ export default function App() {
                 onChange={(e) => setParams({ ...params, [p.key]: Math.min(p.max, Math.max(p.min, +e.target.value)) })} />
             </div>
           </label>
+          )}
+          </div>
         ))}
         <h2>Hardware</h2>
         <label>
@@ -207,11 +257,11 @@ export default function App() {
           <ambientLight intensity={0.5} />
           <directionalLight position={[200, -300, 400]} intensity={1.5} />
           <gridHelper args={[400, 40]} rotation={[Math.PI / 2, 0, 0]} />
-          <Bounds margin={1.4} maxDuration={0.3}>{parts.map((p) => <PartMesh key={p.name} part={p} />)}<FitView fitKey={`${typeId}|${hw.holderId}|${hw.mount}`} ready={parts.length > 0} /></Bounds>
+          <Bounds margin={1.4} maxDuration={0.3}>{parts.map((p) => <PartMesh key={p.name} part={p} />)}<FitView fitKey={`${typeId}|${hw.holderId}|${hw.mount}`} count={parts.length} /></Bounds>
           <OrbitControls makeDefault />
         </Canvas>
         ) : <div className="status" style={{ top: 52 }}>3D preview needs WebGL, which this browser has off. Parameters and exports still work.</div>}
-        {status && <div className="status" role="status">{status}</div>}
+        {(error || status) && <div className="status" role="status">{error ? `Error: ${error.replace(/^Error: /, "")}` : status}</div>}
       </main>
       <aside className="panel">
         <h2>Parts</h2>

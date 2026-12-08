@@ -21,4 +21,5 @@ export const testCylinder: LampType = {
     const shell = makeCylinder(r, p.height).cut(makeCylinder(r - wall, p.height, [0, 0, p.floor]));
     return [{ name: "shade", shape: applyFit(shell, f) }];
   },
+  size: (p) => ({ shade: [p.diameter, p.diameter, p.height] }),
 };

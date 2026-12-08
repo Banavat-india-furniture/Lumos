@@ -1,5 +1,5 @@
 import { makeBaseBox } from "replicad";
-import { applyFit, fit } from "../hardware/features";
+import { applyFit, fit, fitHeight, fitRadius } from "../hardware/features";
 import type { LampType } from "./types";
 
 // Small square plate with one mount: print it first to check a holder fits before printing a whole lamp.
@@ -13,6 +13,10 @@ export const fitTest: LampType = {
   build: (p, ctx) => {
     const f = fit(ctx, p.plate);
     const side = 2 * (f.radius + p.margin);
-    return [{ name: `coupon-${ctx.holder.id}-${ctx.mount}`, shape: applyFit(makeBaseBox(side, side, p.plate), f) }];
+    return [{ name: "coupon", shape: applyFit(makeBaseBox(side, side, p.plate), f) }];
+  },
+  size: (p, ctx) => {
+    const side = 2 * (fitRadius(ctx) + p.margin);
+    return { coupon: [side, side, p.plate + fitHeight(ctx)] };
   },
 };

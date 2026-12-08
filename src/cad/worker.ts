@@ -1,7 +1,7 @@
 import opencascade from "replicad-opencascadejs";
 import wasmUrl from "replicad-opencascadejs/wasm?url";
 import { setOC } from "replicad";
-import { buildShapes, exportFiles, preview } from "./build";
+import { buildShapes, exportFiles, exportMeshParts, preview } from "./build";
 import type { FitCtx } from "../hardware/library";
 import type { Part } from "../lamps/types";
 
@@ -16,7 +16,7 @@ self.onmessage = async (e: MessageEvent<Req>) => {
     await ready;
     const key = JSON.stringify([typeId, params, ctx]);
     if (cache?.key !== key) cache = { key, parts: buildShapes(typeId, params, ctx) };
-    self.postMessage({ id, result: kind === "preview" ? preview(cache.parts) : exportFiles(cache.parts) });
+    self.postMessage({ id, result: kind === "preview" ? preview(cache.parts) : [...exportFiles(cache.parts), ...exportMeshParts(typeId, params, ctx)] });
   } catch (err) {
     self.postMessage({ id, error: String((err as Error)?.message ?? err) });
   }

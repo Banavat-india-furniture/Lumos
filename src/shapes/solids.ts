@@ -1,0 +1,36 @@
+import { draw, drawPointsInterpolation, makeCylinder, makeBaseBox, type Sketch, type Shape3D } from "replicad";
+import { shadeRadius, type ShadeParams } from "./shade";
+
+/** Revolve a closed (r, z) outline around the Z axis. */
+export function revolveRZ(pts: [number, number][]): Shape3D {
+  let pen = draw(pts[0]);
+  for (const q of pts.slice(1)) pen = pen.lineTo(q);
+  return pen.close().sketchOnPlane("XZ").revolve([0, 0, 1]) as Shape3D;
+}
+
+/** Hollow tapered body: open bottom, top plate of thickness `top`. z ∈ [0, h]. */
+export const hollowBody = (rBottom: number, rTop: number, h: number, wall: number, top: number) =>
+  revolveRZ([[rBottom - wall, 0], [rBottom, 0], [rTop, h], [0, h], [0, h - top], [rTop - wall, h - top]]);
+
+/** Spider: hub (holder goes through) + 3 spokes + outer ring that sits inside the shade's edge. Ring z ∈ [0, h], hub and spokes z ∈ [0, hubH]. */
+export function spider(hubR: number, ringR: number, h: number, hubH: number): Shape3D {
+  const ring = makeCylinder(ringR, h).cut(makeCylinder(ringR - 3, h + 2, [0, 0, -1]));
+  let s: Shape3D = ring.fuse(makeCylinder(hubR, hubH));
+  for (const a of [0, 120, 240]) s = s.fuse(makeBaseBox(ringR - 1, 5, hubH).translate([(ringR - 1) / 2, 0, 0]).rotate(a, [0, 0, 0], [0, 0, 1]));
+  return s;
+}
+
+/** Exact lofted outer form of a decorative shade, for STEP export (solid; shell it in CAD if needed). */
+export function shadeLoft(p: ShadeParams): Shape3D {
+  const R = shadeRadius(p);
+  const n = Math.max(16, Math.round(p.height / 8)), pts = Math.max(48, p.ribs * 6);
+  const sk = Array.from({ length: n + 1 }, (_, k) => {
+    const z = (p.height * k) / n;
+    const ring = Array.from({ length: pts }, (_, i) => {
+      const th = (2 * Math.PI * i) / pts;
+      return [R(th, z) * Math.cos(th), R(th, z) * Math.sin(th)] as [number, number];
+    });
+    return drawPointsInterpolation(ring, undefined, { closeShape: true }).sketchOnPlane("XY", z) as Sketch;
+  });
+  return sk[0].loftWith(sk.slice(1), { ruled: false }) as Shape3D;
+}

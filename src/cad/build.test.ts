@@ -2,7 +2,9 @@ import { beforeAll, expect, test } from "vitest";
 import opencascade from "replicad-opencascadejs";
 import { importSTEP, measureVolume, setOC } from "replicad";
 import { unzipSync, strFromU8 } from "fflate";
-import { buildLamp } from "./build";
+import { buildLamp, exportMeshParts } from "./build";
+import { shadeMesh, type ShadeParams } from "../shapes/shade";
+import { toSTL } from "../export/stl";
 import { lampTypes } from "../lamps";
 import { defaults, type LampType, type Params } from "../lamps/types";
 import { to3MF } from "../export/threemf";
@@ -35,7 +37,15 @@ const cases = lampTypes.flatMap((t) => [
 ]);
 
 test.each(cases)("$name builds valid parts", async ({ t, params, ctx }) => {
-    const parts = buildLamp(t.id, params, ctx);
+    let parts;
+    try {
+      parts = buildLamp(t.id, params, ctx);
+    } catch (e) {
+      // Extreme slider combinations may be impossible; they must fail with a readable sizing message, never a kernel crash.
+      expect(params).not.toEqual(defaults(t));
+      expect((e as Error).message).toMatch(/at least|too/);
+      return;
+    }
     expect(parts.length).toBeGreaterThan(0);
     for (const p of parts) {
       expect(watertight(p.triangles, p.vertices)).toBe(true);
@@ -78,4 +88,39 @@ test("test cylinder with E27 shade-ring has exact volume", async () => {
 
 test("test cylinder too narrow for the mount gives a clear error", () => {
   expect(() => buildLamp("test-cylinder", { diameter: 60, height: 100, wall: 2, floor: 4 }, ctxOf("GU10", "bosses"))).toThrow(/at least \d+ mm/);
+});
+
+// Signed volume of a closed, outward-wound mesh (divergence theorem).
+function meshVolume(v: number[], t: number[]) {
+  let s = 0;
+  for (let i = 0; i < t.length; i += 3) {
+    const [a, b, c] = [t[i] * 3, t[i + 1] * 3, t[i + 2] * 3];
+    s += v[a] * (v[b + 1] * v[c + 2] - v[b + 2] * v[c + 1]) - v[a + 1] * (v[b] * v[c + 2] - v[b + 2] * v[c]) + v[a + 2] * (v[b] * v[c + 1] - v[b + 1] * v[c]);
+  }
+  return s / 6;
+}
+
+const shade: ShadeParams = { height: 180, bottomD: 150, topD: 110, bulge: 15, ribs: 24, ribDepth: 3, twist: 45, style: 0, wall: 1.6 };
+
+test.each([0, 1])("shade mesh style %i is closed, outward-facing, and STL-encodable", (style) => {
+  const m = shadeMesh({ ...shade, style });
+  expect(watertight(m.triangles, m.vertices)).toBe(true);
+  expect(meshVolume(m.vertices, m.triangles)).toBeGreaterThan(0);
+  expect(toSTL(m).length).toBe(84 + 50 * (m.triangles.length / 3));
+});
+
+test("walled shade volume ≈ wall × surface (plain cylinder)", () => {
+  const m = shadeMesh({ ...shade, bottomD: 100, topD: 100, bulge: 0, ribs: 0, style: 1, wall: 2 });
+  const exact = Math.PI * (50 * 50 - 48 * 48) * 180;
+  expect(meshVolume(m.vertices, m.triangles) / exact).toBeCloseTo(1, 2);
+});
+
+test("shade STEP (exact loft) matches the preview mesh volume within 1%", async () => {
+  const [ex] = exportMeshParts("table-lamp", { ...defaults(lampTypes.find((t) => t.id === "table-lamp")!) }, defaultCtx());
+  const m = shadeMesh(shade);
+  expect((await vol(ex.step)) / meshVolume(m.vertices, m.triangles)).toBeCloseTo(1, 2);
+}, 60_000);
+
+test("too-deep ribs give a readable error", () => {
+  expect(() => shadeMesh({ ...shade, bottomD: 60, topD: 60, bulge: -25, ribDepth: 10 })).toThrow(/too deep/);
 });
