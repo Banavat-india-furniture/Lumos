@@ -1,4 +1,5 @@
 import { lampById } from "../lamps";
+import { importSTEP, type Shape3D } from "replicad";
 import type { Params, Part, Pose } from "../lamps/types";
 import type { FitCtx } from "../hardware/library";
 import { toSTL } from "../export/stl";
@@ -43,4 +44,11 @@ export function buildLamp(typeId: string, params: Params, ctx: FitCtx, design?: 
   const parts = buildShapes(typeId, params, ctx, design);
   const ex = exportFiles(parts);
   return preview(parts).map((p, i) => ({ ...p, ...ex[i] }));
+}
+
+/** Sample import: STEP → triangle mesh (export quality). */
+export async function meshStep(file: Blob) {
+  const m = ((await importSTEP(file)) as Shape3D).mesh(PREVIEW); // measuring needs ~0.1 mm, and finer meshing of curved lofts takes minutes
+  if (!m.triangles.length) throw new Error("No solid found in the STEP file");
+  return { vertices: m.vertices, triangles: m.triangles };
 }

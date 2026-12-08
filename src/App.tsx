@@ -10,6 +10,8 @@ import type { Pose, Vec3 } from "./lamps/types";
 import { to3MF } from "./export/threemf";
 import { DEFAULT_DESIGN, type Design } from "./designer/design";
 import { DesignerPanel, Ghost } from "./designer/DesignerPanel";
+import { SamplePanel } from "./sample/SamplePanel";
+import type { Mesh } from "./shapes/shade";
 import { DIM_LABELS, HOLDERS, MOUNT_DIMS, MOUNT_LABELS, PRINTERS, type Dims, type FitCtx, type Mount } from "./hardware/library";
 
 type HwState = { holderId: string; mount: Mount; printerId: string; holeComp: number; overrides: Record<string, Partial<Dims>> };
@@ -46,7 +48,7 @@ worker.onmessage = (e) => {
   if (e.data.error) w?.fail(new Error(e.data.error));
   else w?.ok(e.data.result as never);
 };
-function call<T>(kind: "preview" | "export", job: Job): Promise<T> {
+function call<T>(kind: "preview" | "export" | "mesh-step", job: Job | { file: File }): Promise<T> {
   const id = ++nextId;
   return new Promise<T>((ok, fail) => {
     waiting.set(id, { ok: ok as (v: never) => void, fail });
@@ -95,6 +97,24 @@ function PartMesh({ part }: { part: Shown }) {
   );
 }
 
+const meshStep = (file: File) => call<Mesh>("mesh-step", { file });
+
+/** Imported sample, drawn see-through at the shade's place for comparison. */
+function SampleGhost({ mesh, pose }: { mesh: Mesh; pose: Pose }) {
+  const geo = useMemo(() => {
+    const g = new BufferGeometry();
+    g.setAttribute("position", new BufferAttribute(new Float32Array(mesh.vertices), 3));
+    g.setIndex(mesh.triangles);
+    return g;
+  }, [mesh]);
+  useEffect(() => () => geo.dispose(), [geo]);
+  return (
+    <group position={pose.at ?? [0, 0, 0]} rotation={[pose.flip ? Math.PI : 0, 0, 0]}>
+      <mesh geometry={geo}><meshBasicMaterial color="#3070d0" transparent opacity={0.3} depthWrite={false} side={2} /></mesh>
+    </group>
+  );
+}
+
 function bboxOf(v: number[]): [number[], number[]] {
   const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
   for (let i = 0; i < v.length; i++) { const a = i % 3; if (v[i] < lo[a]) lo[a] = v[i]; if (v[i] > hi[a]) hi[a] = v[i]; }
@@ -128,6 +148,23 @@ export default function App() {
   const [design, setDesign] = useState<Design>(loadDesign);
   const [selected, setSelected] = useState<number | null>(null);
   const [refit, setRefit] = useState(0);
+  const [sampleFile, setSampleFile] = useState<File | null>(null);
+  const [overlay, setOverlay] = useState<Mesh | null>(null);
+  // Sample values go to the shade params; a lamp type without a shade switches to the table lamp.
+  const applySample = (values: Record<string, number>) => {
+    const t = type.params.some((p) => p.key === "shadeH") ? type : lampById("table-lamp");
+    const next = t === type ? { ...params } : defaults(t), clamped: string[] = [];
+    for (const [k, v] of Object.entries(values)) {
+      const p = t.params.find((x) => x.key === k);
+      if (!p) continue;
+      const r = p.options || k === "ribs" ? Math.round(v) : Math.round(v * 10) / 10;
+      next[k] = Math.min(p.max, Math.max(p.min, r));
+      if (next[k] !== r) clamped.push(`${p.label} ${r} → ${next[k]}`);
+    }
+    setTypeId(t.id);
+    setParams(next);
+    return clamped;
+  };
   useEffect(() => { try { localStorage.setItem(DESIGN_KEY, JSON.stringify(design)); } catch { /* storage off */ } }, [design]);
   const isDesigner = typeId === "designer";
   useEffect(() => { try { localStorage.setItem(HW_KEY, JSON.stringify(hw)); } catch { /* storage off: settings last this visit only */ } }, [hw]);
@@ -240,6 +277,7 @@ export default function App() {
           )}
           </div>
         ))}
+        <SamplePanel file={sampleFile} setFile={setSampleFile} meshStep={meshStep} apply={applySample} setOverlay={setOverlay} />
         <h2>Hardware</h2>
         <label>
           Lamp holder
@@ -276,7 +314,7 @@ export default function App() {
           <input type="number" min={0} max={2} step={0.05} value={hw.holeComp} onChange={(e) => setHw({ ...hw, holeComp: Math.min(2, Math.max(0, +e.target.value)) })} />
         </label>
       </aside>
-      <main className="view">
+      <main className="view" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) setSampleFile(f); }}>
         {hasWebGL ? (
         <Canvas camera={{ position: [250, -250, 220], up: [0, 0, 1], far: 5000 }}>
           <ambientLight intensity={0.5} />
@@ -284,6 +322,7 @@ export default function App() {
           <gridHelper args={[400, 40]} rotation={[Math.PI / 2, 0, 0]} />
           <Bounds margin={1.4} maxDuration={0.3}>{parts.map((p) => <PartMesh key={p.name} part={p} />)}<FitView fitKey={`${typeId}|${hw.holderId}|${hw.mount}|${refit}`} count={parts.length} /></Bounds>
           {isDesigner && design.find((f) => f.id === selected) && <Ghost f={design.find((f) => f.id === selected)!} ctx={ctx} />}
+          {overlay && <SampleGhost mesh={overlay} pose={meshParts.parts.find((p) => p.name === "shade")?.pose ?? {}} />}
           <OrbitControls makeDefault />
         </Canvas>
         ) : <div className="status" style={{ top: 52 }}>3D preview needs WebGL, which this browser has off. Parameters and exports still work.</div>}

@@ -152,3 +152,16 @@ test("outdoor wall light: O-ring groove and drain remove material", async () => 
   // default thin wall: the rim top is thickened for the groove instead of failing
   for (const part of buildLamp(t.id, { ...defaults(t), outdoor: 1 }, defaultCtx())) expect(watertight(part.triangles, part.vertices)).toBe(true);
 });
+
+test("STEP sample: smooth shade loft → mesh → analysis recovers the diameters", async () => {
+  const { meshStep } = await import("./build");
+  const { shadeLoft } = await import("../shapes/solids");
+  const { analyze } = await import("../sample/analyze");
+  const want: ShadeParams = { height: 160, bottomD: 140, topD: 100, bulge: 10, ribs: 0, ribDepth: 0, twist: 0, style: 0, wall: 1.6 };
+  const got = analyze(await meshStep(shadeLoft(want).blobSTEP())).params;
+  expect(Math.abs(got.bottomD - want.bottomD)).toBeLessThan(1);
+  expect(Math.abs(got.topD - want.topD)).toBeLessThan(1);
+  expect(Math.abs(got.bulge - want.bulge)).toBeLessThan(1);
+  expect(got.ribs).toBe(0);
+  await expect(meshStep(new Blob(["not a step file"]))).rejects.toThrow();
+});
