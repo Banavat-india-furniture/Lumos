@@ -23,7 +23,8 @@ export function spider(hubR: number, ringR: number, h: number, hubH: number): Sh
 /** Exact lofted outer form of a decorative shade, for STEP export (solid; shell it in CAD if needed). */
 export function shadeLoft(p: ShadeParams): Shape3D {
   const R = shadeRadius(p);
-  const n = Math.max(16, Math.round(p.height / 8)), pts = Math.max(48, p.ribs * 6);
+  const ledges = p.footH || p.neckH || p.collarH || p.tiers;
+  const n = Math.min(160, Math.max(16, Math.round(p.height / (ledges ? 3 : 8)), (p.tiers ?? 0) * 8)), pts = Math.min(360, Math.max(48, p.ribs * ((p.wave ?? 0) > 0 ? 10 : 6), (p.sides ?? 0) * 12));
   const sk = Array.from({ length: n + 1 }, (_, k) => {
     const z = (p.height * k) / n;
     const ring = Array.from({ length: pts }, (_, i) => {

@@ -4,7 +4,7 @@ import type { FitCtx } from "../hardware/library";
 import { csHole } from "../shapes/joint";
 import { shadeMesh } from "../shapes/shade";
 import { hollowBody, shadeLoft } from "../shapes/solids";
-import { boxScrews, makeSpider, shadeMaxR, shadeOf, shadeParams, spiderRingR, SPIDER_H, wallBoxParams } from "./common";
+import { bulbWarnings, boxScrews, makeSpider, shadeMaxR, shadeOf, shadeParams, spiderRingR, SPIDER_H, wallBoxParams } from "./common";
 import type { LampType, Params, Vec3 } from "./types";
 
 // Built in print orientation: wall plate flat on the bed (z = away from the wall), +y = up once hung.
@@ -64,6 +64,7 @@ export const wallSconce: LampType = {
   },
   meshParts: (p, ctx) => [{ name: "shade", mesh: shadeMesh(shadeOf(p)), pose: { at: spiderAt(p, ctx) } }],
   stepFor: (_name, p) => shadeLoft(shadeOf(p)),
+  warn: bulbWarnings,
   size: (p, ctx) => {
     const r = spiderRingR(p, ctx);
     return { bracket: [p.plateW, p.plateH + p.riserH, p.plateT + p.armL + p.armD + fitHeight(ctx)], spider: [2 * r, 2 * r, SPIDER_H] };

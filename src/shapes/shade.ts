@@ -3,7 +3,7 @@ export type ShadeParams = {
   height: number;
   bottomD: number;
   topD: number;
-  bulge: number; // mm added to the radius at mid-height (negative = waist)
+  bulge: number; // mm added to the radius at the bulge point (negative = waist)
   ribs: number; // rib count, 0 = smooth
   ribDepth: number; // mm, peak-to-centre
   twist: number; // degrees the ribs turn from bottom to top
@@ -17,51 +17,189 @@ export type ShadeParams = {
   holeTop?: number; // … at the highest row
   stagger?: number; // 1 = odd rows shifted half a tile
   band?: number; // mm of solid wall kept at each end
+  // Form tools (all optional: left out, the shape is the plain taper + sine bulge above)
+  bulgeAt?: number; // 0..1, height of the bulge point (0 or 1 = dome / mushroom cap)
+  bulgeShape?: number; // 0 sine, 1 round (circular arc: globe, dome), 2 straight (diamond, kink)
+  tiers?: number; // repeated lobes up the height (stacks, accordions, steps)
+  tierDepth?: number; // mm, lobe amplitude (negative = grooves)
+  tierShape?: number; // 0 bubble, 1 zigzag, 2 sawtooth (pagoda), 3 step
+  footH?: number; footD?: number; neckH?: number; neckD?: number; // bands at z = 0 (foot, then neck above it)
+  collarH?: number; collarD?: number; collarFlare?: number; // band at the far end, flaring by collarFlare mm (radius)
+  sides?: number; // cross-section: 0 round, 3..12 polygon (Ø is across flats)
+  corner?: number; // polygon corner radius as a fraction of the half-width, 0..1
+  sectionRot?: number; // degrees
+  wave?: number; // rib waveform: 0 flute (cos), 1 pleat (sharp), 2 tooth / fin, 3 groove, 4 scallop
+  duty?: number; // tooth / groove width as a fraction of the rib pitch
+  ribScale?: number; // 1 = rib depth follows the radius (pleats that close up at narrow ends)
+  texFrom?: number; texTo?: number; // 0..1, height band that carries ribs and relief
+  relief?: number; // embossed pattern: 0 none, 1 diamonds, 2 scales, 3 chevron, 4 bands, 5 studs
+  reliefCols?: number; reliefRows?: number; reliefDepth?: number;
 };
 
 export const patternOptions = ["None", "Round", "Hex", "Diamond", "Oval slot"];
+export const bulgeShapeOptions = ["Sine", "Round (globe, dome)", "Straight (diamond)"];
+export const tierShapeOptions = ["Bubble", "Zigzag", "Sawtooth (pagoda)", "Step"];
+export const SIDES = [0, 3, 4, 5, 6, 7, 8, 10, 12];
+export const sidesOptions = ["Round", "Triangle", "Square", "Pentagon", "Hexagon", "Heptagon", "Octagon", "10-gon", "12-gon"];
+export const waveOptions = ["Flute", "Pleat (sharp)", "Tooth / fin", "Groove", "Scallop"];
+export const reliefOptions = ["None", "Diamonds", "Scales", "Chevron", "Bands", "Studs"];
 export const perforated = (p: ShadeParams) => (p.pattern ?? 0) > 0;
 
 export type Mesh = { vertices: number[]; triangles: number[] };
 
 export const shadeOptions = ["Vase mode (spiral print)", "Walled"];
 
-export function shadeRadius(p: ShadeParams) {
-  const rb = p.bottomD / 2, rt = p.topD / 2, tw = (p.twist * Math.PI) / 180;
-  return (th: number, z: number) => {
-    const u = z / p.height;
-    const base = rb + (rt - rb) * u + p.bulge * Math.sin(Math.PI * u);
-    return base + (p.ribs > 0 ? p.ribDepth * Math.cos(p.ribs * (th + tw * u)) : 0);
+const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
+const frac = (x: number) => x - Math.floor(x);
+
+/** Radius profile along z (round section, no texture). */
+export function profileRadius(p: ShadeParams) {
+  const rb = p.bottomD / 2, rt = p.topD / 2, H = p.height;
+  const a = clamp(p.bulgeAt ?? 0.5, 0, 1), shape = p.bulgeShape ?? 0;
+  const g = (t: number) => (shape === 1 ? Math.sqrt(Math.max(0, 1 - (1 - t) ** 2)) : shape === 2 ? t : Math.sin((Math.PI * t) / 2));
+  const bump = (u: number) => (u <= a ? (a > 0 ? g(u / a) : 1) : a < 1 ? g((1 - u) / (1 - a)) : 1);
+  const N = Math.round(p.tiers ?? 0), td = p.tierDepth ?? 0, ts = p.tierShape ?? 0;
+  const tier = (u: number) => {
+    const f = frac(u * N);
+    if (ts === 1) return 1 - Math.abs(2 * f - 1);
+    if (ts === 2) return 1 - f;
+    if (ts === 3) return clamp((0.5 - Math.abs(f - 0.5)) / 0.06, 0, 1); // flat step with short 45°-ish risers
+    return Math.sqrt(Math.sin(Math.PI * f)); // bubble: round lobes meeting in a crease
+  };
+  const fH = p.footH ?? 0, nH = p.neckH ?? 0, cH = p.collarH ?? 0;
+  const z0 = fH + nH, z1 = H - cH;
+  return (z: number) => {
+    if (z < fH) return (p.footD ?? p.bottomD) / 2;
+    if (z < z0) return (p.neckD ?? p.bottomD) / 2;
+    if (z > z1 && cH > 0) return (p.collarD ?? p.topD) / 2 + (p.collarFlare ?? 0) * ((z - z1) / cH);
+    const u = z1 > z0 ? clamp((z - z0) / (z1 - z0), 0, 1) : 0;
+    return rb + (rt - rb) * u + p.bulge * bump(u) + (N > 0 ? td * tier(u) : 0);
   };
 }
 
+/** Cross-section multiplier: 1 on a circle; polygon of `sides` with flats at 1 and rounded corners. */
+function sectionOf(p: ShadeParams) {
+  const n = p.sides ?? 0;
+  if (n < 3) return () => 1;
+  const seg = (2 * Math.PI) / n, rot = ((p.sectionRot ?? 0) * Math.PI) / 180, rho = clamp(p.corner ?? 0, 0, 1);
+  const ai = 1 - rho, s = ai * Math.tan(Math.PI / n); // inner polygon apothem / half side, then offset by rho
+  return (th: number) => {
+    const x = frac((th - rot) / seg) * seg - seg / 2, c = Math.cos(x), sn = Math.abs(Math.sin(x));
+    const t = 1 / c;
+    if (t * sn <= s + 1e-12 || rho === 0) return t;
+    const dc = c * ai + sn * s; // ray hits the corner arc around (ai, s)
+    return dc + Math.sqrt(Math.max(0, dc * dc - (ai * ai + s * s) + rho * rho));
+  };
+}
+
+function waveOf(p: ShadeParams) {
+  const w = p.wave ?? 0, half = clamp(p.duty ?? 0.3, 0.02, 0.95) / 2, e = 0.03;
+  const tooth = (f: number) => clamp((half - Math.min(f, 1 - f)) / e, -1, 1);
+  if (w === 1) return (ph: number) => 4 * Math.abs(frac(ph / (2 * Math.PI)) - 0.5) - 1;
+  if (w === 2) return (ph: number) => tooth(frac(ph / (2 * Math.PI)));
+  if (w === 3) return (ph: number) => -tooth(frac(ph / (2 * Math.PI)));
+  if (w === 4) return (ph: number) => 2 * Math.abs(Math.cos(ph / 2)) - 1;
+  return Math.cos;
+}
+
+/** Embossed relief, 0..1, on tile coords (a around, b up). */
+function reliefOf(kind: number) {
+  return (a: number, b: number) => {
+    const j = Math.floor(b), stag = kind !== 3 && kind !== 4 && j % 2 ? 0.5 : 0;
+    const x = frac(a + stag), y = frac(b), dx = 2 * x - 1, dy = 2 * y - 1;
+    if (kind === 1) { const v = clamp(1 - (Math.abs(dx) + Math.abs(dy)), 0, 1); return v * (2 - v); }
+    if (kind === 2) return Math.sqrt(Math.max(0, 1 - dx * dx - dy * dy)) * (1 - 0.6 * y);
+    if (kind === 3) return 1 - Math.abs(2 * frac(b + Math.abs(x - 0.5)) - 1);
+    if (kind === 4) return 0.5 + 0.5 * Math.cos(2 * Math.PI * b);
+    return Math.sqrt(Math.max(0, 1 - (dx * dx + dy * dy) / 0.49));
+  };
+}
+
+export function shadeRadius(p: ShadeParams) {
+  const H = p.height, tw = (p.twist * Math.PI) / 180;
+  const prof = profileRadius(p), sec = sectionOf(p), wave = waveOf(p), rel = reliefOf(p.relief ?? 0);
+  const zA = clamp(p.texFrom ?? 0, 0, 1) * H, zB = clamp(p.texTo ?? 1, 0, 1) * H, fade = 2;
+  const banded = zA > 0 || zB < H;
+  const mask = (z: number) => (banded ? clamp(Math.min(zA > 0 ? (z - zA) / fade : 1, zB < H ? (zB - z) / fade : 1), 0, 1) : 1);
+  let rRef = 1;
+  if (p.ribScale) for (let k = 0; k <= 64; k++) rRef = Math.max(rRef, prof((H * k) / 64));
+  const ribs = p.ribs > 0 && p.ribDepth !== 0, relief = (p.relief ?? 0) > 0 && (p.reliefDepth ?? 0) !== 0;
+  const cols = Math.max(1, Math.round(p.reliefCols ?? 16)), rowH = Math.max(1, zB - zA) / Math.max(1, Math.round(p.reliefRows ?? 10));
+  return (th: number, z: number) => {
+    const u = z / H, rp = prof(z);
+    let r = rp * sec(th);
+    if (!ribs && !relief) return r;
+    const m = mask(z);
+    if (m === 0) return r;
+    if (ribs) r += m * p.ribDepth * wave(p.ribs * (th + tw * u)) * (p.ribScale ? rp / rRef : 1);
+    if (relief) r += m * p.reliefDepth! * rel((th * cols) / (2 * Math.PI), (z - zA) / rowH);
+    return r;
+  };
+}
+
+/** Inner (walled) surface: the outer surface eroded by the wall, so ledges, steps and fins keep a real wall thickness. */
+export function innerRadius(p: ShadeParams, R = shadeRadius(p)) {
+  const w = p.wall, smooth = !(p.footH || p.neckH || p.collarH || p.tiers || (p.ribs > 0 && (p.wave ?? 0) > 0) || (p.relief ?? 0) > 0 || (p.sides ?? 0) >= 3);
+  if (smooth) return (th: number, z: number) => R(th, z) - w;
+  return (th: number, z: number) => {
+    const r0 = R(th, z), dt = w / Math.max(5, r0);
+    let m = r0;
+    for (const a of [-dt, 0, dt]) for (const b of [-w, 0, w]) m = Math.min(m, R(th + a, clamp(z + b, 0, p.height)));
+    return m - w;
+  };
+}
+
+/** Sampled extents of the outer surface. */
+export function shadeExtent(p: ShadeParams) {
+  const R = shadeRadius(p), nt = 360, nz = 48;
+  let bottomMin = Infinity, max = 0, min = Infinity;
+  for (let i = 0; i < nt; i++) {
+    const th = (2 * Math.PI * i) / nt;
+    bottomMin = Math.min(bottomMin, R(th, 0));
+    for (let k = 0; k <= nz; k++) { const r = R(th, (p.height * k) / nz); max = Math.max(max, r); min = Math.min(min, r); }
+  }
+  return { bottomMin, max, min };
+}
+
 /** Smallest radius at the bottom edge (spider ring must fit inside it). */
-export const shadeBottomMinR = (p: ShadeParams) => p.bottomD / 2 - (p.ribs > 0 ? p.ribDepth : 0);
+export const shadeBottomMinR = (p: ShadeParams) => (simple(p) ? p.bottomD / 2 - (p.ribs > 0 ? p.ribDepth : 0) : shadeExtent(p).bottomMin);
+const simple = (p: ShadeParams) => !(p.footH || p.neckH || p.collarH || p.tiers || (p.wave ?? 0) > 0 || (p.relief ?? 0) > 0 || (p.sides ?? 0) >= 3 || p.texFrom || (p.texTo ?? 1) < 1 || p.ribScale);
 
 /** Throws a readable error for shapes that would fold through themselves. */
 export function checkShade(p: ShadeParams) {
-  const minBase = Math.min(p.bottomD, p.topD) / 2 + Math.min(0, p.bulge);
   const inner = p.style === 1 || perforated(p) ? p.wall : 0;
   if (perforated(p) && p.height - 2 * (p.band ?? 0) < 10) throw new Error(`Shade is too short for its solid rims: height at least ${Math.ceil(2 * (p.band ?? 0) + 10)} mm`);
-  if (minBase - (p.ribs > 0 ? p.ribDepth : 0) - inner < 3) throw new Error("Shade ribs/waist are too deep for its diameter: reduce rib depth or bulge");
+  if ((p.footH ?? 0) + (p.neckH ?? 0) + (p.collarH ?? 0) > p.height - 5) throw new Error("Foot, neck and collar are too tall for the height: keep them at least 5 mm shorter than it");
+  const minR = simple(p) ? Math.min(p.bottomD, p.topD) / 2 + Math.min(0, p.bulge) - (p.ribs > 0 ? p.ribDepth : 0) : shadeExtent(p).min;
+  if (minR - inner < 3) throw new Error("Shade ribs/waist are too deep for its diameter: reduce rib depth, bulge, tiers or relief");
 }
 
-const resolution = (p: ShadeParams) => ({ nt: Math.min(720, Math.max(96, p.ribs * 12)), nz: Math.max(24, Math.min(240, Math.round(p.height / 1.5))) });
+function resolution(p: ShadeParams) {
+  const sharp = p.ribs > 0 && (p.wave ?? 0) > 0, rel = (p.relief ?? 0) > 0;
+  const nt = Math.max(96, p.ribs * (sharp ? 16 : 12), rel ? Math.round(p.reliefCols ?? 16) * 10 : 0, (p.sides ?? 0) * 24);
+  const ledges = p.footH || p.neckH || p.collarH || p.tiers;
+  const nz = Math.max(24, Math.round(p.height / (ledges ? 1 : 1.5)), rel ? Math.round(p.reliefRows ?? 10) * 10 : 0, (p.tiers ?? 0) * 24);
+  return { nt: Math.min(960, nt), nz: Math.min(480, nz) };
+}
 
-export function shadeMesh(p: ShadeParams): Mesh {
+/** Cable notch in the bottom edge: an arch `w` mm wide and `h` mm high centred on θ = 0 (base shells). */
+export type Notch = { w: number; h: number };
+
+export function shadeMesh(p: ShadeParams, notch?: Notch): Mesh {
   checkShade(p);
   if (perforated(p)) return perforatedMesh(p);
-  const R = shadeRadius(p);
+  const R = shadeRadius(p), Ri = innerRadius(p, R);
+  const half = notch ? notch.w / 2 / Math.max(10, p.bottomD / 2) : 0; // angular half-width at the bottom radius
+  const z0 = (th: number) => { const a = Math.abs(Math.atan2(Math.sin(th), Math.cos(th))); return notch && a < half ? notch.h * Math.sqrt(1 - (a / half) ** 2) : 0; };
   const { nt, nz } = resolution(p);
   const vertices: number[] = [];
   const triangles: number[] = [];
   const ring = (dr: number) => {
     const start = vertices.length / 3;
     for (let k = 0; k <= nz; k++) {
-      const z = (p.height * k) / nz;
       for (let i = 0; i < nt; i++) {
-        const th = (2 * Math.PI * i) / nt;
-        const r = R(th, z) - dr;
+        const th = (2 * Math.PI * i) / nt, zb = z0(th), z = zb + ((p.height - zb) * k) / nz;
+        const r = dr ? Ri(th, z) : R(th, z);
         vertices.push(r * Math.cos(th), r * Math.sin(th), z);
       }
     }
@@ -114,7 +252,7 @@ function holeR(pattern: number, phi: number, w: number, h: number, s: number) {
  * so the mesh is watertight. Each tile is a ring of quads from its edge to its hole; hole walls join outer and inner.
  */
 function perforatedMesh(p: ShadeParams): Mesh {
-  const R = shadeRadius(p);
+  const R = shadeRadius(p), Ri = innerRadius(p, R);
   const C = Math.max(3, Math.round(p.cols ?? 24)), rows = Math.max(1, Math.round(p.rows ?? 8)), b = p.band ?? 10;
   const m = Math.max(4, Math.ceil(((p.ribs || 0) * 6) / C)), mz = 4; // points per half tile edge (θ follows the ribs)
   const NT = C * 2 * m, dT = (2 * Math.PI) / NT, rh = (p.height - 2 * b) / rows, nb = Math.max(1, Math.ceil(b / 3));
@@ -124,7 +262,7 @@ function perforatedMesh(p: ShadeParams): Mesh {
   for (let k = 1; k <= nb; k++) zs.push(p.height - b + (b * k) / nb);
   const top = zs.length - 1;
   const vertices: number[] = [], triangles: number[] = [];
-  const put = (th: number, z: number, dr: number) => { const r = R(th, z) - dr; vertices.push(r * Math.cos(th), r * Math.sin(th), z); return vertices.length / 3 - 1; };
+  const put = (th: number, z: number, dr: number) => { const r = dr ? Ri(th, z) : R(th, z); vertices.push(r * Math.cos(th), r * Math.sin(th), z); return vertices.length / 3 - 1; };
   const lattice = new Map<number, number>();
   const lat = (s: number, i: number, L: number) => {
     const ii = ((i % NT) + NT) % NT, key = (s * zs.length + L) * NT + ii;

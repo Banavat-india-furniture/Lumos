@@ -4,7 +4,7 @@ import type { FitCtx } from "../hardware/library";
 import { JOINT_L, sleeve, sleeveWall, clearance } from "../shapes/joint";
 import { shadeMesh } from "../shapes/shade";
 import { hollowBody, shadeLoft } from "../shapes/solids";
-import { makeSpider, shadeOf, shadeParams, spiderRingR, SPIDER_H } from "./common";
+import { bulbWarnings, makeSpider, shadeOf, shadeParams, spiderRingR, SPIDER_H } from "./common";
 import type { LampType, Params, Part } from "./types";
 
 // Stem pieces are cut to fit the printer; each piece ends in a sleeve that slides into the next one's bore.
@@ -65,6 +65,7 @@ export const floorLamp: LampType = {
   },
   meshParts: (p, ctx) => [{ name: "shade", mesh: shadeMesh(shadeOf(p)), pose: { at: [0, 0, spiderZ(p, ctx)] } }],
   stepFor: (_name, p) => shadeLoft(shadeOf(p)),
+  warn: bulbWarnings,
   size: (p, ctx) => {
     const { n, L } = segments(p), r = spiderRingR(p, ctx);
     const hd = 2 * headR(p, { radius: fitRadius(ctx) });

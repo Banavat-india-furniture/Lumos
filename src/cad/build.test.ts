@@ -191,3 +191,35 @@ test("hole size gradient lies between its end sizes; bands too tall fail readabl
   expect(g).toBeGreaterThan(v(0.8, 0.8));
   expect(() => shadeMesh({ ...perf, band: 90 })).toThrow(/at least/);
 });
+
+const table = () => lampTypes.find((x) => x.id === "table-lamp")!;
+test("formed base: textured shell mesh + exact mount insert that slips into it", async () => {
+  const t = table(), p = { ...defaults(t), baseStyle: 1, baseRibs: 30, baseRibDepth: 2, baseWave: 1, baseBulge: 20, baseBulgeShape: 1, baseFootH: 6, baseFootD: 150 };
+  const parts = buildLamp(t.id, p, defaultCtx());
+  expect(parts.map((x) => x.name)).toEqual(["insert", "spider"]);
+  for (const x of parts) expect(watertight(x.triangles, x.vertices)).toBe(true);
+  const [shell] = exportMeshParts(t.id, p, defaultCtx());
+  expect(shell.name).toBe("base");
+  expect(watertight(shell.triangles, shell.vertices)).toBe(true);
+  // plug radius = shell inner top radius − clearance: smooth base top Ø 80, wall 2.4 → 37.6 − 0.2
+  const smooth = { ...defaults(t), baseStyle: 1 };
+  const [ins] = buildLamp(t.id, smooth, defaultCtx());
+  const plugR = Math.max(...Array.from({ length: ins.vertices.length / 3 }, (_, i) => (ins.vertices[3 * i + 2] < 11 ? Math.hypot(ins.vertices[3 * i], ins.vertices[3 * i + 1]) : 0)));
+  expect(plugR).toBeCloseTo(40 - 2.4 - 0.2, 1);
+}, 60_000);
+
+test("tripod base: hub with angled sockets and printed legs whose tops sit in the sockets", () => {
+  const t = table(), p = { ...defaults(t), baseStyle: 2 };
+  const parts = buildLamp(t.id, p, defaultCtx());
+  expect(parts.map((x) => x.name)).toEqual(["hub", "spider", "leg-1", "leg-2", "leg-3"]);
+  for (const x of parts) expect(watertight(x.triangles, x.vertices)).toBe(true);
+  const dowels = buildLamp(t.id, { ...p, legKind: 1, legs: 4 }, defaultCtx());
+  expect(dowels.map((x) => x.name)).toEqual(["hub", "spider"]);
+  expect(t.warn!({ ...p, legKind: 1 }, defaultCtx()).some((w) => /Cut 3 dowels/.test(w))).toBe(true);
+}, 60_000);
+
+test("bulb check warns when the shade hugs the bulb or the open end is too small", () => {
+  const t = table();
+  expect(t.warn!(defaults(t), defaultCtx())).toEqual([]);
+  expect(t.warn!({ ...defaults(t), shadeEndD: 70, shadeOpenD: 50, bulge: 0 }, defaultCtx()).length).toBe(2);
+});

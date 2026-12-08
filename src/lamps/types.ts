@@ -3,7 +3,7 @@ import type { FitCtx } from "../hardware/library";
 import type { Mesh } from "../shapes/shade";
 import type { Design } from "../designer/design";
 
-export type Param = { key: string; label: string; min: number; max: number; step: number; default: number; unit?: string; options?: string[]; group?: string };
+export type Param = { key: string; label: string; min: number; max: number; step: number; default: number; unit?: string; options?: string[]; group?: string; /** Hide the control when it does nothing for the current values. */ show?: (p: Params) => boolean };
 export type Params = Record<string, number>;
 export type Vec3 = [number, number, number];
 /** Where a part sits in the assembled preview. Exports always use the part's own print orientation. */
@@ -23,6 +23,8 @@ export type LampType = {
   stepFor?: (name: string, p: Params, ctx: FitCtx) => Shape3D;
   /** Approximate size of each exact part, so the preview can stretch the old mesh instantly while the exact one builds. */
   size?: (p: Params, ctx: FitCtx) => Record<string, Vec3>;
+  /** Fit problems that don't stop the build (shown under the view). */
+  warn?: (p: Params, ctx: FitCtx) => string[];
 };
 
 export const defaults = (t: LampType): Params => Object.fromEntries(t.params.map((p) => [p.key, p.default]));

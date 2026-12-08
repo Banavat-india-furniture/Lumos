@@ -2,7 +2,7 @@ import { makeCylinder, type Shape3D } from "replicad";
 import { applyFit, fit } from "../hardware/features";
 import { shadeMesh } from "../shapes/shade";
 import { revolveRZ, shadeLoft } from "../shapes/solids";
-import { makeSpider, shadeOf, shadeParams, spiderRingR, SPIDER_H } from "./common";
+import { bulbWarnings, makeSpider, shadeOf, shadeParams, spiderRingR, SPIDER_H } from "./common";
 import type { LampType } from "./types";
 
 // Pendant: canopy on the ceiling, cable drop, shade hanging from the holder by its spider (spider end up).
@@ -38,6 +38,7 @@ export const hangingLamp: LampType = {
   },
   meshParts: (p) => [{ name: "shade", mesh: shadeMesh(shadeOf(p)), pose: { at: [0, 0, p.shadeH], flip: true } }],
   stepFor: (_name, p) => shadeLoft(shadeOf(p)),
+  warn: bulbWarnings,
   size: (p, ctx) => {
     const r = spiderRingR(p, ctx);
     return { canopy: [p.canopyD, p.canopyD, p.canopyH], spider: [2 * r, 2 * r, SPIDER_H] };

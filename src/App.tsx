@@ -4,7 +4,7 @@ import { Bounds, OrbitControls, useBounds } from "@react-three/drei";
 import { BufferAttribute, BufferGeometry } from "three";
 import { zipSync } from "fflate";
 import { lampById, lampTypes } from "./lamps";
-import { defaults, type Params } from "./lamps/types";
+import { defaults, type Param, type Params } from "./lamps/types";
 import type { ExportPart, PreviewPart } from "./cad/build";
 import type { Pose, Vec3 } from "./lamps/types";
 import { to3MF } from "./export/threemf";
@@ -146,6 +146,13 @@ function FitView({ fitKey, count }: { fitKey: string; count: number }) {
 
 const size = (p: Shown) => p.bbox[1].map((v, i) => ((v - p.bbox[0][i]) * p.scale[i]).toFixed(1)).join(" × ");
 
+/** Consecutive params with the same group, in order. */
+function groupsOf(ps: Param[]): [string, Param[]][] {
+  const out: [string, Param[]][] = [];
+  for (const p of ps) { const g = p.group ?? ""; if (out.length && out[out.length - 1][0] === g) out[out.length - 1][1].push(p); else out.push([g, [p]]); }
+  return out;
+}
+
 export default function App() {
   const [typeId, setTypeId] = useState(lampTypes[0].id);
   const type = lampById(typeId);
@@ -223,9 +230,14 @@ export default function App() {
       return [1, 1, 1];
     }
   };
+  // A part the new values no longer make (base style switched) disappears now, not when the rebuild lands.
+  const current = (name: string) => {
+    try { return !type.size || !exact || !(name in type.size(exact.job.params, exact.job.ctx)) || name in type.size(params, ctx); } catch { return true; }
+  };
+  const warnings = useMemo(() => { try { return type.warn?.(params, ctx) ?? []; } catch { return []; } }, [type, params, ctx]);
   const error = meshParts.error || (status.startsWith("Error") ? status : "");
   const parts: Shown[] = error ? [] : [
-    ...(exact && exact.job.typeId === typeId ? exact.parts : []).map((p) => ({ ...p, scale: stretch(p.name) })),
+    ...(exact && exact.job.typeId === typeId ? exact.parts : []).filter((p) => current(p.name)).map((p) => ({ ...p, scale: stretch(p.name) })),
     ...meshParts.parts.map((p) => ({ ...p, scale: [1, 1, 1] as Vec3 })),
   ];
 
@@ -264,13 +276,15 @@ export default function App() {
           </select>
         </label>
         {isDesigner && <DesignerPanel design={design} setDesign={setDesign} selected={selected} setSelected={setSelected} onReset={() => { setDesign(DEFAULT_DESIGN); setSelected(null); }} />}
-        {type.params.map((p, i) => (
+        {groupsOf(type.params.filter((p) => !p.show || p.show(params))).map(([g, ps]) => (
+          <details key={g} className="group" open={!/tiers|section|relief|pattern/.test(g)}>
+          {g && <summary><h2>{g}</h2></summary>}
+          {ps.map((p) => (
           <div key={p.key} className="param">
-          {p.group && p.group !== type.params[i - 1]?.group && <h2>{p.group}</h2>}
           {p.options ? (
             <label>
               {p.label}
-              <select value={params[p.key]} onChange={(e) => setParams({ ...params, [p.key]: +e.target.value })}>
+              <select value={params[p.key] ?? p.default} onChange={(e) => setParams({ ...params, [p.key]: +e.target.value })}>
                 {p.options.map((o, v) => <option key={o} value={v}>{o}</option>)}
               </select>
             </label>
@@ -278,14 +292,16 @@ export default function App() {
           <label>
             {p.label}{p.unit ? ` (${p.unit})` : ""}
             <div className="row">
-              <input type="range" min={p.min} max={p.max} step={p.step} value={params[p.key]}
+              <input type="range" min={p.min} max={p.max} step={p.step} value={params[p.key] ?? p.default}
                 onChange={(e) => setParams({ ...params, [p.key]: +e.target.value })} />
-              <input type="number" min={p.min} max={p.max} step={p.step} value={params[p.key]}
+              <input type="number" min={p.min} max={p.max} step={p.step} value={params[p.key] ?? p.default}
                 onChange={(e) => setParams({ ...params, [p.key]: Math.min(p.max, Math.max(p.min, +e.target.value)) })} />
             </div>
           </label>
           )}
           </div>
+          ))}
+          </details>
         ))}
         <SamplePanel file={sampleFile} setFile={setSampleFile} meshStep={meshStep} apply={applySample} setOverlay={setOverlay} />
         <h2>Hardware</h2>
@@ -337,6 +353,7 @@ export default function App() {
         </Canvas>
         ) : <div className="status" style={{ top: 52 }}>3D preview needs WebGL, which this browser has off. Parameters and exports still work.</div>}
         {hasWebGL && <button className="fit" onClick={() => setRefit(refit + 1)}>Fit view</button>}
+        {warnings.length > 0 && <div className="warn" role="note">{warnings.map((w) => <div key={w}>⚠ {w}</div>)}</div>}
         {(error || status) && <div className="status" role="status">{error ? `Error: ${error.replace(/^Error: /, "")}` : status}</div>}
       </main>
       <aside className="panel">
