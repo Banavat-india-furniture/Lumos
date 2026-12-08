@@ -165,3 +165,29 @@ test("STEP sample: smooth shade loft → mesh → analysis recovers the diameter
   expect(got.ribs).toBe(0);
   await expect(meshStep(new Blob(["not a step file"]))).rejects.toThrow();
 });
+
+const perf: ShadeParams = { height: 180, bottomD: 150, topD: 110, bulge: 15, ribs: 24, ribDepth: 3, twist: 45, style: 0, wall: 1.6, pattern: 1, cols: 24, rows: 8, holeBottom: 0.55, holeTop: 0.55, stagger: 1, band: 10 };
+test.each([1, 2, 3, 4].flatMap((pattern) => [0, 1].map((stagger) => ({ pattern, stagger }))))("perforated shade pattern $pattern stagger $stagger is closed", ({ pattern, stagger }) => {
+  const m = shadeMesh({ ...perf, pattern, stagger });
+  expect(watertight(m.triangles, m.vertices)).toBe(true);
+  expect(meshVolume(m.vertices, m.triangles)).toBeGreaterThan(0);
+});
+
+test("round holes in a smooth cylinder remove their exact area × wall (within 3 %)", () => {
+  const cyl = { ...perf, bottomD: 100, topD: 100, bulge: 0, ribs: 0, ribDepth: 0, twist: 0, wall: 2, cols: 12, rows: 4, stagger: 0, band: 10, height: 120 };
+  const solid = shadeMesh({ ...cyl, pattern: 0, style: 1 });
+  const holed = shadeMesh(cyl);
+  // tile: (π·100/12 ≈ 26.2 mm) × (100/4 = 25 mm); round hole Ø = 0.55 × 25 mm; through a 2 mm wall
+  const removed = meshVolume(solid.vertices, solid.triangles) - meshVolume(holed.vertices, holed.triangles);
+  const expected = 12 * 4 * Math.PI * ((0.55 * 25) / 2) ** 2 * 2;
+  expect(removed / expected).toBeGreaterThan(0.97);
+  expect(removed / expected).toBeLessThan(1.03);
+});
+
+test("hole size gradient lies between its end sizes; bands too tall fail readably", () => {
+  const v = (a: number, b: number) => { const m = shadeMesh({ ...perf, holeBottom: a, holeTop: b }); return meshVolume(m.vertices, m.triangles); };
+  const g = v(0.3, 0.8);
+  expect(g).toBeLessThan(v(0.3, 0.3));
+  expect(g).toBeGreaterThan(v(0.8, 0.8));
+  expect(() => shadeMesh({ ...perf, band: 90 })).toThrow(/at least/);
+});

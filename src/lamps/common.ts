@@ -1,7 +1,7 @@
 import { makeCylinder, type Shape3D } from "replicad";
 import { applyFit, fit, fitRadius } from "../hardware/features";
 import type { FitCtx } from "../hardware/library";
-import { shadeBottomMinR, shadeOptions, type ShadeParams } from "../shapes/shade";
+import { patternOptions, shadeBottomMinR, shadeOptions, type ShadeParams } from "../shapes/shade";
 import { spider } from "../shapes/solids";
 import type { Param, Params } from "./types";
 
@@ -16,11 +16,19 @@ export const shadeParams: Param[] = [
   { group: "Shade", key: "ribDepth", label: "Rib depth", min: 0, max: 15, step: 0.1, default: 3, unit: "mm" },
   { group: "Shade", key: "twist", label: "Twist", min: -360, max: 360, step: 1, default: 45, unit: "°" },
   { group: "Shade", key: "shadeWall", label: "Wall (walled style)", min: 0.8, max: 5, step: 0.1, default: 1.6, unit: "mm" },
+  { group: "Shade pattern (holes print walled)", key: "pattern", label: "Holes", min: 0, max: 4, step: 1, default: 0, options: patternOptions },
+  { group: "Shade pattern (holes print walled)", key: "patCols", label: "Columns around", min: 6, max: 72, step: 1, default: 24 },
+  { group: "Shade pattern (holes print walled)", key: "patRows", label: "Rows", min: 2, max: 40, step: 1, default: 8 },
+  { group: "Shade pattern (holes print walled)", key: "holeBottom", label: "Hole size, bottom row", min: 10, max: 85, step: 1, default: 55, unit: "%" },
+  { group: "Shade pattern (holes print walled)", key: "holeTop", label: "Hole size, top row", min: 10, max: 85, step: 1, default: 55, unit: "%" },
+  { group: "Shade pattern (holes print walled)", key: "stagger", label: "Layout", min: 0, max: 1, step: 1, default: 1, options: ["Grid", "Staggered"] },
+  { group: "Shade pattern (holes print walled)", key: "band", label: "Solid rim at each end", min: 3, max: 40, step: 0.5, default: 10, unit: "mm" },
 ];
 
 export const shadeOf = (p: Params): ShadeParams => ({
   height: p.shadeH, bottomD: p.shadeEndD, topD: p.shadeOpenD, bulge: p.bulge, ribs: p.ribs,
   ribDepth: p.ribDepth, twist: p.twist, style: p.shadeStyle, wall: p.shadeWall,
+  pattern: p.pattern ?? 0, cols: p.patCols, rows: p.patRows, holeBottom: (p.holeBottom ?? 55) / 100, holeTop: (p.holeTop ?? 55) / 100, stagger: p.stagger, band: p.band,
 });
 
 const VASE_LINE = 0.5; // typical vase-mode line width: the spider ring must clear the printed wall
@@ -29,7 +37,7 @@ const HUB_H = 4;
 
 /** Ring radius of the spider that sits inside the shade's spider end. */
 export const spiderRingR = (p: Params, ctx: FitCtx) =>
-  shadeBottomMinR(shadeOf(p)) - (p.shadeStyle === 1 ? p.shadeWall : VASE_LINE) - ctx.printer.holeComp / 2 - 0.2;
+  shadeBottomMinR(shadeOf(p)) - (p.shadeStyle === 1 || p.pattern > 0 ? p.shadeWall : VASE_LINE) - ctx.printer.holeComp / 2 - 0.2;
 
 /** Spider: hub clamped by the holder's shade ring (or slipped over the body when the holder has no skirt). */
 export function makeSpider(p: Params, ctx: FitCtx): Shape3D {

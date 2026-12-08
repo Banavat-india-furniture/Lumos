@@ -345,6 +345,7 @@ export default function App() {
           <div key={p.name} className="part">
             <strong>{p.name}</strong>
             <small>{size(p)} mm</small>
+            {p.name === "shade" && params.pattern > 0 && <small>STEP is the outer form without holes; print from STL/3MF.</small>}
             <div className="row">
               <button onClick={() => savePart(p.name, "step")}>STEP</button>
               <button onClick={() => savePart(p.name, "stl")}>STL</button>
