@@ -48,7 +48,7 @@ worker.onmessage = (e) => {
   if (e.data.error) w?.fail(new Error(e.data.error));
   else w?.ok(e.data.result as never);
 };
-function call<T>(kind: "preview" | "export" | "mesh-step", job: Job | { file: File }): Promise<T> {
+function call<T>(kind: "preview" | "export", job: Job): Promise<T> {
   const id = ++nextId;
   return new Promise<T>((ok, fail) => {
     waiting.set(id, { ok: ok as (v: never) => void, fail });
@@ -97,7 +97,17 @@ function PartMesh({ part }: { part: Shown }) {
   );
 }
 
-const meshStep = (file: File) => call<Mesh>("mesh-step", { file });
+// STEP samples mesh in their own worker: complex curved STEPs can take minutes, and must not block lamp previews.
+const STEP_TIMEOUT = 90_000;
+const meshStep = (file: File) =>
+  new Promise<Mesh>((ok, fail) => {
+    const w = new Worker(new URL("./cad/worker.ts", import.meta.url), { type: "module" });
+    const done = () => { clearTimeout(timer); w.terminate(); };
+    const timer = setTimeout(() => { done(); fail(new Error("This STEP took over 90 s to mesh (complex curved surfaces). Export an STL from your CAD instead.")); }, STEP_TIMEOUT);
+    w.onmessage = (e) => { done(); if (e.data.error) fail(new Error(e.data.error)); else ok(e.data.result); };
+    w.onerror = (e) => { done(); fail(new Error(e.message || "STEP import failed")); };
+    w.postMessage({ id: 0, kind: "mesh-step", file });
+  });
 
 /** Imported sample, drawn see-through at the shade's place for comparison. */
 function SampleGhost({ mesh, pose }: { mesh: Mesh; pose: Pose }) {
