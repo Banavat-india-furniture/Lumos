@@ -2,6 +2,7 @@ import { lampById } from "../lamps";
 import type { Params, Part, Pose } from "../lamps/types";
 import type { FitCtx } from "../hardware/library";
 import { toSTL } from "../export/stl";
+import type { Design } from "../designer/design";
 
 export const MESH = { tolerance: 0.05, angularTolerance: 0.2 }; // export quality
 const PREVIEW = { tolerance: 0.1, angularTolerance: 0.3 }; // viewport: ~2× faster to mesh, visually identical
@@ -10,7 +11,7 @@ export type PreviewPart = { name: string; vertices: number[]; triangles: number[
 export type ExportPart = { name: string; step: Blob; stl: Blob; vertices: number[]; triangles: number[] };
 export type BuiltPart = PreviewPart & ExportPart;
 
-export const buildShapes = (typeId: string, params: Params, ctx: FitCtx): Part[] => lampById(typeId).build(params, ctx);
+export const buildShapes = (typeId: string, params: Params, ctx: FitCtx, design?: Design): Part[] => lampById(typeId).build(params, ctx, design);
 
 export const preview = (parts: Part[]): PreviewPart[] =>
   parts.map(({ name, shape, pose }) => {
@@ -38,8 +39,8 @@ export function exportMeshParts(typeId: string, params: Params, ctx: FitCtx): Ex
 }
 
 // Exact parts, everything at once (tests). Needs setOC() done first.
-export function buildLamp(typeId: string, params: Params, ctx: FitCtx): BuiltPart[] {
-  const parts = buildShapes(typeId, params, ctx);
+export function buildLamp(typeId: string, params: Params, ctx: FitCtx, design?: Design): BuiltPart[] {
+  const parts = buildShapes(typeId, params, ctx, design);
   const ex = exportFiles(parts);
   return preview(parts).map((p, i) => ({ ...p, ...ex[i] }));
 }

@@ -18,3 +18,16 @@ details > * + * { margin-top: 8px; }
 summary { cursor: pointer; font-weight: 600; }
 .param { display: flex; flex-direction: column; gap: 8px; }
 .param h2 { margin-top: 8px; }
+h3 { margin: 8px 0 0; font-size: 13px; color: #555; }
+.tools { display: flex; flex-wrap: wrap; gap: 4px; }
+.steps { margin: 0; padding: 0 0 0 20px; display: flex; flex-direction: column; gap: 2px; }
+.steps li { cursor: pointer; padding: 2px 4px; border-radius: 4px; display: flex; gap: 3px; align-items: center; }
+.steps li > span { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.steps { list-style: none; padding: 0; }
+.steps li button { padding: 0 5px; }
+.steps li small { color: #888; }
+.steps li.sel { background: #e8eefc; }
+.steps .cut { color: #b02020; }
+.editor { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid #eee; padding-top: 8px; }
+.fit { position: absolute; top: 12px; right: 12px; }
+.steps li > i { color: #888; min-width: 18px; font-style: normal; }

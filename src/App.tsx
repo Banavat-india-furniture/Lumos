@@ -8,6 +8,8 @@ import { defaults, type Params } from "./lamps/types";
 import type { ExportPart, PreviewPart } from "./cad/build";
 import type { Pose, Vec3 } from "./lamps/types";
 import { to3MF } from "./export/threemf";
+import { DEFAULT_DESIGN, type Design } from "./designer/design";
+import { DesignerPanel, Ghost } from "./designer/DesignerPanel";
 import { DIM_LABELS, HOLDERS, MOUNT_DIMS, MOUNT_LABELS, PRINTERS, type Dims, type FitCtx, type Mount } from "./hardware/library";
 
 type HwState = { holderId: string; mount: Mount; printerId: string; holeComp: number; overrides: Record<string, Partial<Dims>> };
@@ -23,9 +25,19 @@ function loadHw(): HwState {
   }
 }
 
+const DESIGN_KEY = "lumos.design.v1";
+function loadDesign(): Design {
+  try {
+    const d = JSON.parse(localStorage.getItem(DESIGN_KEY) ?? "null");
+    return Array.isArray(d) ? d : DEFAULT_DESIGN;
+  } catch {
+    return DEFAULT_DESIGN;
+  }
+}
+
 const hasWebGL = !!document.createElement("canvas").getContext("webgl2");
 const worker = new Worker(new URL("./cad/worker.ts", import.meta.url), { type: "module" });
-type Job = { typeId: string; params: Params; ctx: FitCtx };
+type Job = { typeId: string; params: Params; ctx: FitCtx; design?: Design };
 const waiting = new Map<number, { ok: (v: never) => void; fail: (e: Error) => void }>();
 let nextId = 0;
 worker.onmessage = (e) => {
@@ -107,6 +119,11 @@ export default function App() {
   const busy = useRef(false);
   const pending = useRef<Job | null>(null);
   const [hw, setHw] = useState<HwState>(loadHw);
+  const [design, setDesign] = useState<Design>(loadDesign);
+  const [selected, setSelected] = useState<number | null>(null);
+  const [refit, setRefit] = useState(0);
+  useEffect(() => { try { localStorage.setItem(DESIGN_KEY, JSON.stringify(design)); } catch { /* storage off */ } }, [design]);
+  const isDesigner = typeId === "designer";
   useEffect(() => { try { localStorage.setItem(HW_KEY, JSON.stringify(hw)); } catch { /* storage off: settings last this visit only */ } }, [hw]);
   const holder = HOLDERS.find((h) => h.id === hw.holderId)!;
   const ctx = useMemo<FitCtx>(() => ({
@@ -131,7 +148,8 @@ export default function App() {
         if (next) runPreview(next);
       });
   };
-  useEffect(() => runPreview({ typeId, params, ctx }), [typeId, params, ctx]);
+  const job: Job = useMemo(() => ({ typeId, params, ctx, design: isDesigner ? design : undefined }), [typeId, params, ctx, isDesigner, design]);
+  useEffect(() => runPreview(job), [job]);
 
   // Decorative parts are plain JS meshes: rebuilt synchronously on every tick, so they never lag.
   const meshParts = useMemo(() => {
@@ -163,7 +181,7 @@ export default function App() {
     download(data, name).catch((e) => setStatus(`Download not saved: ${e?.message ?? e?.code ?? e}`));
   const withFiles = (use: (files: ExportPart[]) => void) => {
     setStatus("Preparing files…");
-    call<ExportPart[]>("export", { typeId, params, ctx })
+    call<ExportPart[]>("export", job)
       .then((f) => { setStatus(""); use(f); })
       .catch((e) => setStatus(`Error: ${e.message}`));
   };
@@ -192,6 +210,7 @@ export default function App() {
             {lampTypes.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
           </select>
         </label>
+        {isDesigner && <DesignerPanel design={design} setDesign={setDesign} selected={selected} setSelected={setSelected} onReset={() => { setDesign(DEFAULT_DESIGN); setSelected(null); }} />}
         {type.params.map((p, i) => (
           <div key={p.key} className="param">
           {p.group && p.group !== type.params[i - 1]?.group && <h2>{p.group}</h2>}
@@ -257,10 +276,12 @@ export default function App() {
           <ambientLight intensity={0.5} />
           <directionalLight position={[200, -300, 400]} intensity={1.5} />
           <gridHelper args={[400, 40]} rotation={[Math.PI / 2, 0, 0]} />
-          <Bounds margin={1.4} maxDuration={0.3}>{parts.map((p) => <PartMesh key={p.name} part={p} />)}<FitView fitKey={`${typeId}|${hw.holderId}|${hw.mount}`} count={parts.length} /></Bounds>
+          <Bounds margin={1.4} maxDuration={0.3}>{parts.map((p) => <PartMesh key={p.name} part={p} />)}<FitView fitKey={`${typeId}|${hw.holderId}|${hw.mount}|${refit}`} count={parts.length} /></Bounds>
+          {isDesigner && design.find((f) => f.id === selected) && <Ghost f={design.find((f) => f.id === selected)!} ctx={ctx} />}
           <OrbitControls makeDefault />
         </Canvas>
         ) : <div className="status" style={{ top: 52 }}>3D preview needs WebGL, which this browser has off. Parameters and exports still work.</div>}
+        {hasWebGL && <button className="fit" onClick={() => setRefit(refit + 1)}>Fit view</button>}
         {(error || status) && <div className="status" role="status">{error ? `Error: ${error.replace(/^Error: /, "")}` : status}</div>}
       </main>
       <aside className="panel">

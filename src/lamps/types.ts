@@ -1,6 +1,7 @@
 import type { Shape3D } from "replicad";
 import type { FitCtx } from "../hardware/library";
 import type { Mesh } from "../shapes/shade";
+import type { Design } from "../designer/design";
 
 export type Param = { key: string; label: string; min: number; max: number; step: number; default: number; unit?: string; options?: string[]; group?: string };
 export type Params = Record<string, number>;
@@ -15,7 +16,7 @@ export type LampType = {
   label: string;
   params: Param[];
   /** Exact CAD parts (runs in the worker). */
-  build: (p: Params, ctx: FitCtx) => Part[];
+  build: (p: Params, ctx: FitCtx, design?: Design) => Part[];
   /** Decorative parts as plain meshes: pure JS, computed on every slider tick for instant preview. */
   meshParts?: (p: Params, ctx: FitCtx) => MeshPart[];
   /** STEP solid for a mesh part, made only on export (worker). */
