@@ -42,3 +42,17 @@ export function makeSpider(p: Params, ctx: FitCtx): Shape3D {
   const s = spider(hubR, ringR, SPIDER_H, HUB_H);
   return d.skirt > 0 ? applyFit(s, fit(ringCtx, HUB_H)) : s.cut(makeCylinder(holeR, HUB_H + 2, [0, 0, -1]));
 }
+
+// Wall-mounted lamps screw to the junction box behind them.
+export const wallBoxParams: Param[] = [
+  { group: "Wall plate", key: "boxSpacing", label: "Junction-box screw spacing (60.3 India/UK, 83.3 US)", min: 30, max: 120, step: 0.1, default: 60.3, unit: "mm" },
+  { group: "Wall plate", key: "boxVertical", label: "Screw direction", min: 0, max: 1, step: 1, default: 0, options: ["Side by side", "One above the other"] },
+  { group: "Wall plate", key: "boxScrewD", label: "Screw Ø", min: 2.5, max: 6, step: 0.1, default: 3.5, unit: "mm" },
+];
+
+/** Junction-box screw positions on a plate whose up direction is +y. */
+export const boxScrews = (p: Params): [number, number][] =>
+  p.boxVertical ? [[0, -p.boxSpacing / 2], [0, p.boxSpacing / 2]] : [[-p.boxSpacing / 2, 0], [p.boxSpacing / 2, 0]];
+
+/** Largest radius a decorative shade reaches (for clearance checks). */
+export const shadeMaxR = (p: Params) => Math.max(p.shadeEndD, p.shadeOpenD) / 2 + Math.max(0, p.bulge) + (p.ribs > 0 ? p.ribDepth : 0);

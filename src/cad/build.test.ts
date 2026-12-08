@@ -124,3 +124,31 @@ test("shade STEP (exact loft) matches the preview mesh volume within 1%", async 
 test("too-deep ribs give a readable error", () => {
   expect(() => shadeMesh({ ...shade, bottomD: 60, topD: 60, bulge: -25, ribDepth: 10 })).toThrow(/too deep/);
 });
+
+test("joint sleeve: outer = bore − (hole comp / 2 + 0.1), exact volume", async () => {
+  const { sleeve } = await import("../shapes/joint");
+  const ctx = defaultCtx(), ro = 13 - (0.2 / 2 + 0.1), ri = ro - 1.6;
+  expect(measureVolume(sleeve(13, 0, ctx))).toBeCloseTo(Math.PI * (ro * ro - ri * ri) * 12, 1);
+});
+
+test("floor-lamp stem pieces each fit the printer's max height", () => {
+  const t = lampTypes.find((x) => x.id === "floor-lamp")!;
+  const parts = buildLamp(t.id, { ...defaults(t), stemH: 1200, maxSeg: 250 }, defaultCtx());
+  const stems = parts.filter((p) => p.name.startsWith("stem-"));
+  expect(stems.length).toBe(6);
+  for (const s of stems) expect(s.bbox[1][2] - s.bbox[0][2]).toBeLessThanOrEqual(250 + 1e-6);
+});
+
+test("outdoor wall light: O-ring groove and drain remove material", async () => {
+  const t = lampTypes.find((x) => x.id === "wall-light")!;
+  const p = { ...defaults(t), bodyWall: 4 };
+  const [indoor] = buildLamp(t.id, p, defaultCtx()), [outdoor] = buildLamp(t.id, { ...p, outdoor: 1 }, defaultCtx());
+  const groove = 2 + 0.2 + 0.2, rm = 75 - 2, depth = 1.5;
+  const expected = Math.PI * ((rm + groove / 2) ** 2 - (rm - groove / 2) ** 2) * depth;
+  const diff = (await vol(indoor.step)) - (await vol(outdoor.step));
+  expect(diff).toBeGreaterThan(expected); // groove plus the drain hole
+  expect(diff).toBeLessThan(expected + Math.PI * 2.1 ** 2 * 5);
+
+  // default thin wall: the rim top is thickened for the groove instead of failing
+  for (const part of buildLamp(t.id, { ...defaults(t), outdoor: 1 }, defaultCtx())) expect(watertight(part.triangles, part.vertices)).toBe(true);
+});

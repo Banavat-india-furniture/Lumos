@@ -7,7 +7,7 @@ export type Param = { key: string; label: string; min: number; max: number; step
 export type Params = Record<string, number>;
 export type Vec3 = [number, number, number];
 /** Where a part sits in the assembled preview. Exports always use the part's own print orientation. */
-export type Pose = { at?: Vec3; flip?: boolean };
+export type Pose = { at?: Vec3; flip?: boolean; rot?: Vec3 /* degrees, overrides flip */ };
 export type Part = { name: string; shape: Shape3D; pose?: Pose };
 export type MeshPart = { name: string; mesh: Mesh; pose?: Pose };
 

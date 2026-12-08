@@ -87,7 +87,7 @@ function PartMesh({ part }: { part: Shown }) {
   useEffect(() => () => geo.dispose(), [geo]);
   const pose: Pose = part.pose ?? {};
   return (
-    <group position={pose.at ?? [0, 0, 0]} rotation={[pose.flip ? Math.PI : 0, 0, 0]}>
+    <group position={pose.at ?? [0, 0, 0]} rotation={(pose.rot ? pose.rot.map((d) => (d * Math.PI) / 180) : [pose.flip ? Math.PI : 0, 0, 0]) as Vec3}>
       <mesh geometry={geo} scale={part.scale}>
         <meshStandardMaterial color="#e8dcc4" roughness={0.6} side={2} />
       </mesh>
@@ -104,7 +104,13 @@ function bboxOf(v: number[]): [number[], number[]] {
 // Re-frame the camera when the lamp type or mount changes, not on every slider tick (that would fight the user's orbit).
 function FitView({ fitKey, count }: { fitKey: string; count: number }) {
   const bounds = useBounds();
-  useEffect(() => { if (count) bounds.refresh().fit(); }, [fitKey, count, bounds]); // count: exact parts arrive after the instant mesh ones
+  useEffect(() => {
+    if (!count) return; // count: exact parts arrive after the instant mesh ones
+    // Always the same 3/4 view: fit() keeps the old view direction, which looks straight down on tall lamps.
+    const { center: c, distance: d } = bounds.refresh().getSize();
+    const k = d / Math.hypot(1, 1, 0.8);
+    bounds.to({ position: [c.x + k, c.y - k, c.z + 0.8 * k], target: [c.x, c.y, c.z] });
+  }, [fitKey, count, bounds]);
   return null;
 }
 

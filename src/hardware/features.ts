@@ -4,7 +4,7 @@ import type { FitCtx } from "./library";
 export type Fit = { add?: Shape3D; cut?: Shape3D; radius: number };
 
 const PILOT = 2.5; // M3 self-tapping pilot
-const BOSS_R = 3.5;
+export const BOSS_R = 3.5;
 
 // Through hole on the Z axis, longer than the plate so the boolean is clean.
 const hole = (d: number, t: number) => makeCylinder(d / 2, t + 2, [0, 0, -1]);
