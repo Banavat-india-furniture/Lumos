@@ -186,11 +186,32 @@ function resolution(p: ShadeParams) {
 }
 
 /** Row heights: uniform, plus a row just under each foot / neck / collar edge so those steps stay crisp. */
-function levels(p: ShadeParams, nz: number) {
+function levels(p: ShadeParams, nz: number, crisp = true) {
   const H = p.height, zs = Array.from({ length: nz + 1 }, (_, k) => (H * k) / nz);
-  const fH = p.footH ?? 0, nH = p.neckH ?? 0, cH = p.collarH ?? 0;
-  for (const e of [fH, fH + nH, H - cH]) if (e > 0.2 && e < H - 0.2 && (e !== H - cH || cH > 0) && (e !== fH || fH > 0) && (e !== fH + nH || nH > 0)) zs.push(e - 0.05, e);
+  for (const e of ledgeHeights(p)) zs.push(...(crisp ? [e - 0.05, e] : [e]));
   return [...new Set(zs.map((z) => Math.round(z * 1000) / 1000))].sort((a, b) => a - b);
+}
+
+/** Heights of the foot, neck and collar edges. */
+function ledgeHeights(p: ShadeParams) {
+  const H = p.height, fH = p.footH ?? 0, nH = p.neckH ?? 0, cH = p.collarH ?? 0;
+  return [fH > 0 ? fH : 0, nH > 0 ? fH + nH : 0, cH > 0 ? H - cH : 0].filter((e) => e > 0.2 && e < H - 0.2);
+}
+
+/**
+ * (θ, z) sampling for the STEP surface. Smooth forms: a cubic through rows that follow height and twist,
+ * denser at the rims. Sharp ones (teeth, pleats, polygons, ledges, tiers, relief) loop when a cubic is forced
+ * through a step, so they take the preview mesh's own grid (same points as the STL), joined by flat patches.
+ */
+export function surfaceGrid(p: ShadeParams) {
+  const sharp = (p.wave ?? 0) > 0 || (p.sides ?? 0) > 0 || (p.relief ?? 0) > 0 || ledgeHeights(p).length > 0 || (p.tiers ?? 0) > 0; // tiers meet at creases even as bubbles
+  const { nt, nz } = resolution(p);
+  if (sharp) return { sharp, nt: Math.min(360, nt), zs: levels(p, Math.min(200, nz)) };
+  const twistRows = Math.ceil(((p.ribs * Math.abs(p.twist)) / 360) * 8);
+  const zs = levels(p, Math.min(240, Math.max(16, Math.round(p.height / 2), twistRows)));
+  // extra rows at the rims, where a round bulge turns vertical
+  const H = p.height, rim = [0.1, 0.3, 0.7, 1.2].flatMap((d) => [d, H - d]);
+  return { sharp, nt: Math.min(360, nt), zs: [...new Set([...zs, ...rim].map((z) => Math.round(z * 1000) / 1000))].sort((a, b) => a - b) };
 }
 
 /** Cable notch in the bottom edge: an arch `w` mm wide and `h` mm high centred on θ = 0 (base shells). */

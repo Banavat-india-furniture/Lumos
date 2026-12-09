@@ -1,5 +1,5 @@
 import { draw, makeCylinder, makeBaseBox, getOC, Face, assembleWire, makeSolid, type Shape3D } from "replicad";
-import { shadeRadius, type ShadeParams } from "./shade";
+import { shadeRadius, surfaceGrid, type ShadeParams } from "./shade";
 
 /** Revolve a closed (r, z) outline around the Z axis. */
 export function revolveRZ(pts: [number, number][]): Shape3D {
@@ -23,24 +23,35 @@ export function spider(hubR: number, ringR: number, h: number, hubH: number): Sh
 /** Exact outer form of a decorative shade, for STEP export (solid; shell it in CAD if needed). */
 export function shadeLoft(p: ShadeParams): Shape3D {
   const oc = getOC(), R = shadeRadius(p);
-  const ledges = p.footH || p.neckH || p.collarH || p.tiers;
-  const n = Math.min(120, Math.max(16, Math.round(p.height / (ledges ? 3 : 8)), (p.tiers ?? 0) * 8)), pts = Math.min(360, Math.max(48, p.ribs * ((p.wave ?? 0) > 0 ? 10 : 6), (p.sides ?? 0) * 12));
-  // One cubic surface interpolated through the (θ, z) grid, periodic in θ. Lofting fitted rings instead
+  const { sharp, nt: pts, zs } = surfaceGrid(p), n = zs.length - 1;
+  // One surface through the (θ, z) grid, periodic in θ (see surfaceGrid). Lofting fitted rings instead
   // crashed OCC (16 ribs, Ø140), took up to 17 min (square teeth) or wrote 70 MB files.
   const grid = new oc.NCollection_Array2_gp_Pnt(1, pts, 1, n + 1);
   for (let i = 0; i < pts; i++)
     for (let k = 0; k <= n; k++) {
-      const th = (2 * Math.PI * i) / pts, z = (p.height * k) / n, r = R(th, z);
+      const th = (2 * Math.PI * i) / pts, z = zs[k], r = R(th, z);
       const q = new oc.gp_Pnt(r * Math.cos(th), r * Math.sin(th), z);
       grid.SetValue(i + 1, k + 1, q);
       q.delete();
     }
-  const fit = new oc.GeomAPI_PointsToBSplineSurface();
-  fit.Interpolate(grid, true);
+  let surface;
+  if (sharp) {
+    // degree 1 both ways: periodic in θ (knots 0..pts, mult 1), clamped in z (knots = row heights, end mult 2)
+    const uk = new oc.NCollection_Array1_double(1, pts + 1), um = new oc.NCollection_Array1_int(1, pts + 1);
+    for (let i = 0; i <= pts; i++) { uk.SetValue(i + 1, i); um.SetValue(i + 1, 1); }
+    const vk = new oc.NCollection_Array1_double(1, n + 1), vm = new oc.NCollection_Array1_int(1, n + 1);
+    for (let k = 0; k <= n; k++) { vk.SetValue(k + 1, zs[k]); vm.SetValue(k + 1, k === 0 || k === n ? 2 : 1); }
+    surface = new oc.Geom_BSplineSurface(grid, uk, vk, um, vm, 1, 1, true, false);
+    [uk, um, vk, vm].forEach((a) => a.delete());
+  } else {
+    const fit = new oc.GeomAPI_PointsToBSplineSurface();
+    fit.Interpolate(grid, true);
+    if (!fit.IsDone()) throw new Error("STEP surface fit failed");
+    surface = fit.Surface();
+    fit.delete();
+  }
   grid.delete();
-  if (!fit.IsDone()) throw new Error("STEP surface fit failed");
-  const side = new Face(new oc.BRepBuilderAPI_MakeFace(fit.Surface(), 1e-6).Face());
-  fit.delete();
+  const side = new Face(new oc.BRepBuilderAPI_MakeFace(surface, 1e-6).Face());
   // Caps: the two boundary loops (the seam edge runs up z), each on its plane.
   const caps = side.edges
     .filter((e) => Math.abs(e.startPoint.z - e.endPoint.z) < 1e-6)
