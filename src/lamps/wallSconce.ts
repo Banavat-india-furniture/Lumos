@@ -2,9 +2,8 @@ import { makeBaseBox, makeCylinder, type Shape3D } from "replicad";
 import { applyFit, fit, fitHeight } from "../hardware/features";
 import type { FitCtx } from "../hardware/library";
 import { csHole } from "../shapes/joint";
-import { shadeMesh } from "../shapes/shade";
-import { hollowBody, shadeLoft } from "../shapes/solids";
-import { bulbWarnings, boxScrews, makeSpider, shadeMaxR, shadeOf, shadeParams, spiderRingR, SPIDER_H, wallBoxParams } from "./common";
+import { hollowBody } from "../shapes/solids";
+import { bulbWarnings, boxScrews, mountParts, mountSize, shadeMaxR, shadeParts, shadeParams, shadeStep, wallBoxParams } from "./common";
 import type { LampType, Params, Vec3 } from "./types";
 
 // Built in print orientation: wall plate flat on the bed (z = away from the wall), +y = up once hung.
@@ -59,14 +58,11 @@ export const wallSconce: LampType = {
 
     return [
       { name: "bracket", shape: s, pose: { at: [0, 0, p.plateH / 2], rot: POSE } },
-      { name: "spider", shape: makeSpider(p, ctx), pose: { at: spiderAt(p, ctx) } },
+      ...mountParts(p, ctx, spiderAt(p, ctx), false),
     ];
   },
-  meshParts: (p, ctx) => [{ name: "shade", mesh: shadeMesh(shadeOf(p)), pose: { at: spiderAt(p, ctx) } }],
-  stepFor: (_name, p) => shadeLoft(shadeOf(p)),
+  meshParts: (p, ctx) => shadeParts(p, ctx, spiderAt(p, ctx), false),
+  stepFor: shadeStep,
   warn: bulbWarnings,
-  size: (p, ctx) => {
-    const r = spiderRingR(p, ctx);
-    return { bracket: [p.plateW, p.plateH + p.riserH, p.plateT + p.armL + p.armD + fitHeight(ctx)], spider: [2 * r, 2 * r, SPIDER_H] };
-  },
+  size: (p, ctx) => ({ bracket: [p.plateW, p.plateH + p.riserH, p.plateT + p.armL + p.armD + fitHeight(ctx)], ...mountSize(p, ctx) }),
 };

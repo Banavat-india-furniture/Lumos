@@ -16,13 +16,14 @@ export const CAMERA_DEFAULT: CameraSettings = { lens: 55, ortho: false, near: 1,
 export type Sel = { lamp: string; part: string } | null;
 
 /** Parts light passes through: they get the display opacity and glow when the bulb is on. */
-export const TRANSLUCENT = /^(shade|cover|column)/;
+export const TRANSLUCENT = /^(shade|cover|column|coupler)/;
 const WARM = "#ffb46b"; // ~2700 K
 const CUT = "#ff8c1a";
+const OVERHANG = "#e5484d";
 
-function PartMesh({ part, colour, lampId, opacity, shading, selected, glow, clip, fade, onPick }: {
+function PartMesh({ part, colour, lampId, opacity, shading, selected, glow, clip, fade, oh, onPick }: {
   part: Shown; colour: number; lampId: string; opacity: number; shading: Shading; selected: boolean; glow: boolean;
-  clip: Plane[]; fade: boolean; onPick: (e: ThreeEvent<MouseEvent>, part: string) => void;
+  clip: Plane[]; fade: boolean; oh?: number[]; onPick: (e: ThreeEvent<MouseEvent>, part: string) => void;
 }) {
   const m = look(colour);
   const geo = useMemo(() => {
@@ -42,6 +43,16 @@ function PartMesh({ part, colour, lampId, opacity, shading, selected, glow, clip
     return g;
   }, [part.vertices, part.triangles, part.normals]);
   useEffect(() => () => geo.dispose(), [geo]);
+  // Overhanging faces, as their own triangles, painted red over the part.
+  const ohGeo = useMemo(() => {
+    if (!oh?.length) return null;
+    const v = part.vertices, t = part.triangles, pos = new Float32Array(oh.length * 9);
+    oh.forEach((f, k) => { for (let j = 0; j < 3; j++) for (let c = 0; c < 3; c++) pos[k * 9 + j * 3 + c] = v[t[3 * f + j] * 3 + c]; });
+    const g = new BufferGeometry();
+    g.setAttribute("position", new BufferAttribute(pos, 3));
+    return g;
+  }, [oh, part.vertices, part.triangles]);
+  useEffect(() => () => ohGeo?.dispose(), [ohGeo]);
   const pose: Pose = part.pose ?? {};
   const a = fade ? 0.15 : shading === "xray" ? 0.35 : TRANSLUCENT.test(part.name) ? opacity : m.opacity;
   const transparent = a < 1;
@@ -54,6 +65,11 @@ function PartMesh({ part, colour, lampId, opacity, shading, selected, glow, clip
         <meshStandardMaterial key={`${transparent}${cut}`} color={m.color} roughness={m.roughness} metalness={m.metalness} emissive={emissive} emissiveIntensity={ei}
           transparent={transparent} opacity={a} depthWrite={!transparent} side={cut ? (geo.userData.inward ? BackSide : FrontSide) : DoubleSide} wireframe={shading === "wire"} clippingPlanes={clip} />
       </mesh>
+      {ohGeo && !fade && (
+        <mesh geometry={ohGeo} scale={part.scale} raycast={() => null}>
+          <meshBasicMaterial color={OVERHANG} side={DoubleSide} polygonOffset polygonOffsetFactor={-1} polygonOffsetUnits={-1} clippingPlanes={clip} transparent opacity={0.75} depthWrite={false} />
+        </mesh>
+      )}
       {/* Cut faces: the inside of a clipped solid shows through the cut; paint it flat orange so walls read as caps. */}
       {cut && !fade && shading !== "wire" && (
         <mesh geometry={geo} scale={part.scale} raycast={() => null}>
@@ -142,6 +158,8 @@ export type ViewportProps = {
   tool: Tool; sel: Sel; select: (s: Sel, lamp?: string) => void; place: (id: string, at: [number, number], rotZ: number) => void;
   measure: Vec3[]; addMeasure: (p: Vec3) => void; onSliceRange: (r: [number, number] | null) => void;
   view: View; fitKey: string; extras?: ReactNode;
+  /** Overhanging faces of a part (print orientation), or nothing when the overlay is off. */
+  overhangOf?: (part: Shown) => number[] | undefined;
 };
 
 export function Viewport(p: ViewportProps) {
@@ -180,7 +198,7 @@ export function Viewport(p: ViewportProps) {
           const isSel = !!sel && sel.lamp === l.id && sel.part === q.name;
           const clip = [...(section.on ? [sectionPlane] : []), ...(sliceOn && isSel ? [slicePlane] : [])];
           return <PartMesh key={q.name} part={q} lampId={l.id} colour={(TRANSLUCENT.test(q.name) ? l.params.shadeColour : l.params.baseColour) ?? 0}
-            opacity={shadeOpacity} shading={shading} selected={isSel && !sliceOn} glow={bulbs && TRANSLUCENT.test(q.name)} clip={clip} fade={sliceOn && !isSel} onPick={pick(l.id)} />;
+            opacity={shadeOpacity} shading={shading} selected={isSel && !sliceOn} glow={bulbs && TRANSLUCENT.test(q.name)} clip={clip} fade={sliceOn && !isSel} oh={p.overhangOf?.(q)} onPick={pick(l.id)} />;
         })}
         {bulbs && !sliceOn && <Bulb parts={parts} bulb={bulb} />}
         {isActive && extras}

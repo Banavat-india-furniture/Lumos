@@ -31,7 +31,7 @@ export function DesignerPanel({ design, setDesign, selected, setSelected, onRese
     <>
       <h2>Add shape</h2>
       <div className="tools">{PRESETS.map((p) => <button key={p.label} onClick={() => add(p)}>{p.label}</button>)}</div>
-      <h2>Steps <small>(applied top to bottom)</small></h2>
+      <h2>Steps</h2>
       <ol className="steps">
         {design.map((f, i) => (
           <li key={f.id} className={f.id === selected ? "sel" : ""} onClick={() => setSelected(f.id)}>
@@ -65,7 +65,6 @@ export function DesignerPanel({ design, setDesign, selected, setSelected, onRese
           </label>
           <h3>Size (mm)</h3>
           {SIZE_FIELDS[cur.kind].map((fl) => num(cur, fl))}
-          {cur.kind === "holder" && <small>Cuts the hardware fit chosen under Hardware into the part. The plate must already exist at this position; the holder sits on top of it.</small>}
           <h3>Position (bottom centre, mm)</h3>
           {PLACE_FIELDS.map((fl) => num(cur, fl))}
         </div>

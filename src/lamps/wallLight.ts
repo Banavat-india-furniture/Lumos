@@ -24,7 +24,7 @@ export const wallLight: LampType = {
     { group: "Cover", key: "coverH", label: "Depth", min: 10, max: 200, step: 1, default: 60, unit: "mm" },
     { group: "Cover", key: "coverWall", label: "Wall", min: 0.8, max: 4, step: 0.1, default: 1.2, unit: "mm" },
     { group: "Outdoor", key: "outdoor", label: "Use", min: 0, max: 1, step: 1, default: 0, options: ["Indoor", "Outdoor (sealed)"] },
-    { group: "Outdoor", key: "cord", label: "O-ring cord Ø (measure yours)", min: 1, max: 4, step: 0.1, default: 2, unit: "mm" },
+    { group: "Outdoor", key: "cord", label: "O-ring cord Ø", min: 1, max: 4, step: 0.1, default: 2, unit: "mm" },
   ],
   build: (p, ctx) => {
     const R = p.bodyD / 2, wb = p.bodyWall, t = p.plateT, c = ctx.printer.holeComp;

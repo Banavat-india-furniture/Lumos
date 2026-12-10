@@ -32,7 +32,22 @@ Table bases (`src/lamps/tableLamp.ts`):
 - **Formed:** a decorative mesh shell with a cable notch. An exact CAD mount insert slip-fits its top opening; the holder can be sunk into it.
 - **Tripod:** an exact CAD hub with angled sockets, plus printed legs or wooden dowels.
 
-Catalogue (`src/catalogue/`): all 72 Lumonex 2026 designs (LX-01 to LX-72) are presets in S/M/L/XL sizes, with filament preview colours.
+Shade mounts and printing (`src/lamps/common.ts`, `src/shapes/shade.ts`, `src/cad/printability.ts`):
+- **The shade prints as an open shell.** Its wall (Shade → Wall) is set in Lumos, in both vase mode and walled mode. Neither end is capped, so nothing prints over the mount.
+- **Connection** (Shade mount) is one of four:
+  - **Spider** with 2–8 arms. The shade's floor ledge rests on the spider's ring.
+  - **Holder floor.** The shade's own floor has the holder hole, and the holder's shade ring clamps it.
+  - **Ring with posts.** A washer with 2–8 posts that locate the floor's hole.
+  - **Cup.** The shade's spider end sits in a cup on the holder.
+- **Any size.** Lengths can be typed past the slider's end, up to 10 m.
+  - Shades taller than the printer's build volume (Hardware → Printer) are cut into sections. A coupler sleeve joins each pair of sections.
+  - Floor-lamp stems and totem columns are cut to the same height.
+- **Checks** warn, and never block export:
+  - faces past 45° (also shown red in the view; toggle with `Shift+O`);
+  - walls under 0.6 mm;
+  - parts bigger than the build volume.
+
+: all 72 Lumonex 2026 designs (LX-01 to LX-72) are presets in S/M/L/XL sizes, with filament preview colours.
 - Proportions were matched by eye from the catalogue photos.
 - Every value stays editable afterwards.
 - Fit-critical diameters (mount opening, hub) never shrink below their M size.

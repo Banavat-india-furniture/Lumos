@@ -1,14 +1,14 @@
 import { useRef, useState } from "react";
 import { lampById, lampTypes } from "../lamps";
-import { defaults, type Params } from "../lamps/types";
+import { defaults, maxOf, type Params } from "../lamps/types";
 import { DEFAULT_DESIGN, type Design } from "../designer/design";
 import { HOLDERS, PRINTERS, type Dims, type Mount } from "../hardware/library";
 
 export type Lamp = { id: string; name: string; typeId: string; params: Params; design?: Design; at: [number, number]; rotZ: number; hidden?: boolean };
 export type Doc = { name: string; lamps: Lamp[]; active: string };
-export type HwState = { holderId: string; mount: Mount; printerId: string; holeComp: number; overrides: Record<string, Partial<Dims>> };
+export type HwState = { holderId: string; mount: Mount; printerId: string; holeComp: number; bed: [number, number, number]; overrides: Record<string, Partial<Dims>> };
 
-export const hwDefault: HwState = { holderId: HOLDERS[0].id, mount: HOLDERS[0].mounts[0], printerId: PRINTERS[0].id, holeComp: PRINTERS[0].holeComp, overrides: {} };
+export const hwDefault: HwState = { holderId: HOLDERS[0].id, mount: HOLDERS[0].mounts[0], printerId: PRINTERS[0].id, holeComp: PRINTERS[0].holeComp, bed: PRINTERS[0].bed, overrides: {} };
 
 /** Hardware settings from storage or a project file: anything that doesn't name a known holder / mount / printer falls back. */
 export function validHw(x: unknown): HwState {
@@ -22,7 +22,7 @@ export function validHw(x: unknown): HwState {
     if (!o || typeof o !== "object") continue;
     overrides[hd.id] = Object.fromEntries(Object.keys(hd.dims).filter((k) => typeof o[k] === "number").map((k) => [k, num(o[k], 0, 1000, 0)]));
   }
-  return { holderId: s.holderId, mount: s.mount, printerId: s.printerId, holeComp: num(s.holeComp, 0, 2, hwDefault.holeComp), overrides };
+  return { holderId: s.holderId, mount: s.mount, printerId: s.printerId, holeComp: num(s.holeComp, 0, 2, hwDefault.holeComp), bed: [0, 1, 2].map((i) => num(Array.isArray(s.bed) ? s.bed[i] : undefined, 50, 2000, hwDefault.bed[i])) as HwState["bed"], overrides };
 }
 
 let seq = 0;
@@ -39,7 +39,7 @@ export function cleanParams(typeId: string, p: unknown): Params {
   for (const q of t.params) {
     const v = src[q.key];
     if (typeof v !== "number" || !isFinite(v)) continue;
-    out[q.key] = Math.min(q.max, Math.max(q.min, q.options ? Math.round(v) : v));
+    out[q.key] = Math.min(maxOf(q), Math.max(q.min, q.options ? Math.round(v) : v));
   }
   return out;
 }

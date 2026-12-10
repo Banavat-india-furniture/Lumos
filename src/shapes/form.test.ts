@@ -47,18 +47,19 @@ test.each(forms.flatMap(([name, f]) => [0, 1].map((style) => ({ name, f, style }
   expect(volume(m.vertices, m.triangles)).toBeGreaterThan(0);
 });
 
+/** Area inside r = R(θ) at height z. */
+const area = (R: (th: number, z: number) => number, z: number, n = 7200) => { let s = 0; for (let i = 0; i < n; i++) s += R((2 * Math.PI * i) / n, z) ** 2; return (Math.PI * s) / n; };
+
 test("square section: Ø is across flats, area matches (sharp and rounded corners)", () => {
-  const sq = shadeMesh({ ...cyl, sides: 4 });
-  expect(volume(sq.vertices, sq.triangles) / (100 * 100 * 120)).toBeCloseTo(1, 2);
+  expect(area(shadeRadius({ ...cyl, sides: 4 }), 60) / (100 * 100)).toBeCloseTo(1, 3);
   const rho = 0.2, a = 50; // rounded square: side 100 with corner radius 10
-  const rounded = shadeMesh({ ...cyl, sides: 4, corner: rho });
-  expect(volume(rounded.vertices, rounded.triangles) / ((100 * 100 - (4 - Math.PI) * (rho * a) ** 2) * 120)).toBeCloseTo(1, 2);
+  expect(area(shadeRadius({ ...cyl, sides: 4, corner: rho }), 60) / (100 * 100 - (4 - Math.PI) * (rho * a) ** 2)).toBeCloseTo(1, 3);
 });
 
-test("plain cone keeps its analytic volume", () => {
+test("plain cone: the shell is the wall between two frustums", () => {
   const m = shadeMesh({ ...cyl, bottomD: 140, topD: 60 });
-  const exact = (Math.PI * 120 * (70 * 70 + 70 * 30 + 30 * 30)) / 3;
-  expect(volume(m.vertices, m.triangles) / exact).toBeCloseTo(1, 2);
+  const frustum = (a: number, b: number) => (Math.PI * 120 * (a * a + a * b + b * b)) / 3;
+  expect(volume(m.vertices, m.triangles) / (frustum(70, 30) - frustum(68, 28))).toBeCloseTo(1, 2);
 });
 
 test("foot, neck and collar set the radius where they are", () => {

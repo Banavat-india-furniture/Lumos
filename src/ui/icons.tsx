@@ -21,6 +21,7 @@ const paths: Record<string, string> = {
   scene: "M4 6h16M4 12h16M4 18h16M2 6h.01M2 12h.01M2 18h.01",
   measure: "M3 17 17 3l4 4L7 21zM7 13l2 2M10 10l2 2M13 7l2 2",
   slice: "M4 12h16M7 4h10v5H7zM7 15h10v5H7z",
+  overhang: "M3 20h7V9h11M10 9l-6 6M14 9l-4 4",
   section: "M12 3v18M5 6c0-1.7 3-3 7-3M5 18c0 1.7 3 3 7 3M5 6v12",
   bulb: "M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.3 1 2.1h5c0-.8.4-1.6 1-2.1A6 6 0 0 0 12 3Z",
   move: "M12 3v18M3 12h18M12 3 9.5 5.5M12 3l2.5 2.5M12 21l-2.5-2.5M12 21l2.5-2.5M3 12l2.5-2.5M3 12l2.5 2.5M21 12l-2.5-2.5M21 12l-2.5 2.5",

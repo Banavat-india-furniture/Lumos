@@ -7,8 +7,8 @@ export type ShadeParams = {
   ribs: number; // rib count, 0 = smooth
   ribDepth: number; // mm, peak-to-centre
   twist: number; // degrees the ribs turn from bottom to top
-  style: number; // 0 = vase mode (closed solid for spiral printing), 1 = walled
-  wall: number; // mm, walled style only
+  style: number; // 0 = vase mode (spiral, one line of `wall`), 1 = walled; both mesh as an open shell `wall` thick
+  wall: number; // mm
   // Perforation (optional; a pattern always prints walled: vase mode cannot have holes)
   pattern?: number; // 0 none, 1 round, 2 hex, 3 diamond, 4 oval slot
   cols?: number; // tiles around
@@ -169,7 +169,7 @@ const simple = (p: ShadeParams) => !(p.footH || p.neckH || p.collarH || p.tiers 
 
 /** Throws a readable error for shapes that would fold through themselves. */
 export function checkShade(p: ShadeParams) {
-  const inner = p.style === 1 || perforated(p) ? p.wall : 0;
+  const inner = p.wall;
   if (perforated(p) && p.height - 2 * (p.band ?? 0) < 10) throw new Error(`Shade is too short for its solid rims: height at least ${Math.ceil(2 * (p.band ?? 0) + 10)} mm`);
   if ((p.footH ?? 0) + (p.neckH ?? 0) + (p.collarH ?? 0) > p.height - 5) throw new Error("Foot, neck and collar are too tall for the height: keep them at least 5 mm shorter than it");
   const minR = simple(p) ? Math.min(p.bottomD, p.topD) / 2 + Math.min(0, p.bulge) - (p.ribs > 0 ? p.ribDepth : 0) : shadeExtent(p).min;
@@ -186,9 +186,10 @@ function resolution(p: ShadeParams) {
 }
 
 /** Row heights: uniform, plus a row just under each foot / neck / collar edge so those steps stay crisp. */
-function levels(p: ShadeParams, nz: number, crisp = true) {
+function levels(p: ShadeParams, nz: number, crisp = true, cuts: number[] = []) {
   const H = p.height, zs = Array.from({ length: nz + 1 }, (_, k) => (H * k) / nz);
   for (const e of ledgeHeights(p)) zs.push(...(crisp ? [e - 0.05, e] : [e]));
+  zs.push(...cuts);
   return [...new Set(zs.map((z) => Math.round(z * 1000) / 1000))].sort((a, b) => a - b);
 }
 
@@ -217,13 +218,17 @@ export function surfaceGrid(p: ShadeParams) {
 /** Cable notch in the bottom edge: an arch `w` mm wide and `h` mm high centred on θ = 0 (base shells). */
 export type Notch = { w: number; h: number };
 
-export function shadeMesh(p: ShadeParams, notch?: Notch): Mesh {
-  checkShade(p);
-  if (perforated(p)) return perforatedMesh(p);
+/** The printed shade: an open shell `wall` thick (no end caps, so nothing covers the mount). */
+export const shadeMesh = (p: ShadeParams, notch?: Notch): Mesh => (checkShade(p), perforated(p) ? perforatedMesh(p) : shell(p, notch)).mesh;
+
+/** A ring of the shell where it is cut into printable sections: outer and inner vertex indices, all the way round. */
+type Ring = { z: number; o: number[]; i: number[] };
+
+function shell(p: ShadeParams, notch?: Notch, cuts: number[] = []): { mesh: Mesh; rings: Ring[] } {
   const R = shadeRadius(p);
   const half = notch ? notch.w / 2 / Math.max(10, p.bottomD / 2) : 0; // angular half-width at the bottom radius
   const z0 = (th: number) => { const a = Math.abs(Math.atan2(Math.sin(th), Math.cos(th))); return notch && a < half ? notch.h * Math.sqrt(1 - (a / half) ** 2) : 0; };
-  const { nt } = resolution(p), zs = levels(p, resolution(p).nz), nz = zs.length - 1;
+  const { nt } = resolution(p), zs = levels(p, resolution(p).nz, true, cuts), nz = zs.length - 1;
   const vertices: number[] = [];
   const triangles: number[] = [];
   // Outer radius on the grid, once; the walled inner surface is a min-filter of it (erosion by the wall).
@@ -264,24 +269,18 @@ export function shadeMesh(p: ShadeParams, notch?: Notch): Mesh {
   };
   const outer = ring(Ro);
   surface(outer, true);
-  if (p.style === 1) {
-    const inner = ring(innerGrid());
-    surface(inner, false);
-    for (let i = 0; i < nt; i++) {
-      // bottom and top annuli join outer and inner rows
-      triangles.push(at(outer, 0, i), at(inner, 0, i), at(inner, 0, i + 1), at(outer, 0, i), at(inner, 0, i + 1), at(outer, 0, i + 1));
-      triangles.push(at(outer, nz, i), at(outer, nz, i + 1), at(inner, nz, i + 1), at(outer, nz, i), at(inner, nz, i + 1), at(inner, nz, i));
-    }
-  } else {
-    const cap = (k: number, z: number, up: boolean) => {
-      const c = vertices.length / 3;
-      vertices.push(0, 0, z);
-      for (let i = 0; i < nt; i++) up ? triangles.push(c, at(outer, k, i), at(outer, k, i + 1)) : triangles.push(c, at(outer, k, i + 1), at(outer, k, i));
-    };
-    cap(0, 0, false);
-    cap(nz, p.height, true);
+  const inner = ring(innerGrid());
+  surface(inner, false);
+  for (let i = 0; i < nt; i++) {
+    // bottom and top annuli join outer and inner rows
+    triangles.push(at(outer, 0, i), at(inner, 0, i), at(inner, 0, i + 1), at(outer, 0, i), at(inner, 0, i + 1), at(outer, 0, i + 1));
+    triangles.push(at(outer, nz, i), at(outer, nz, i + 1), at(inner, nz, i + 1), at(outer, nz, i), at(inner, nz, i + 1), at(inner, nz, i));
   }
-  return { vertices, triangles };
+  const rings = cuts.map((z) => {
+    const k = zs.indexOf(Math.round(z * 1000) / 1000);
+    return { z: zs[k], o: TH.map((_, i) => at(outer, k, i)), i: TH.map((_, i) => at(inner, k, i)) };
+  });
+  return { mesh: { vertices, triangles }, rings };
 }
 
 /** Radius of a hole shape (mm) in direction φ, for a tile w × h mm and size fraction s. */
@@ -298,7 +297,9 @@ function holeR(pattern: number, phi: number, w: number, h: number, s: number) {
  * Everything lives on one (θ, z) lattice: tiles share edge points exactly (also when staggered by half a tile),
  * so the mesh is watertight. Each tile is a ring of quads from its edge to its hole; hole walls join outer and inner.
  */
-function perforatedMesh(p: ShadeParams): Mesh {
+const perforatedMesh = (p: ShadeParams) => perforatedShell(p);
+
+function perforatedShell(p: ShadeParams, maxH = Infinity): { mesh: Mesh; rings: Ring[] } {
   const R = shadeRadius(p), Ri = innerRadius(p, R);
   const C = Math.max(3, Math.round(p.cols ?? 24)), rows = Math.max(1, Math.round(p.rows ?? 8)), b = p.band ?? 10;
   const m = Math.max(4, Math.ceil(((p.ribs || 0) * 6) / C)), mz = 4; // points per half tile edge (θ follows the ribs)
@@ -355,5 +356,110 @@ function perforatedMesh(p: ShadeParams): Mesh {
     triangles.push(lat(0, i, 0), lat(1, i, 0), lat(1, i + 1, 0), lat(0, i, 0), lat(1, i + 1, 0), lat(0, i + 1, 0));
     triangles.push(lat(0, i, top), lat(0, i + 1, top), lat(1, i + 1, top), lat(0, i, top), lat(1, i + 1, top), lat(1, i, top));
   }
+  // Cuts go on boundaries between hole rows, where the wall is solid all the way round: the highest one that keeps each section within maxH.
+  const js: number[] = [];
+  for (let z = 0; p.height - z > maxH; ) {
+    let j = Math.floor((z + maxH - b) / rh + 1e-9);
+    if (b + j * rh <= z + 1e-6) j++; // a row taller than the printer: the section can't fit anyway
+    if (j < 1 || j > rows - 1) break;
+    js.push(j);
+    z = b + j * rh;
+  }
+  const rings = js.map((j) => {
+    const L = nb + j * 2 * mz, ii = Array.from({ length: NT }, (_, i) => i);
+    return { z: zs[L], o: ii.map((i) => lat(0, i, L)), i: ii.map((i) => lat(1, i, L)) };
+  });
+  return { mesh: { vertices, triangles }, rings };
+}
+
+/** Closed ring solid between z0 and z1: outer radius ro(θ, z), inner ri(θ, z). Floors, couplers. */
+export function prism(nt: number, ro: (th: number, z: number) => number, ri: (th: number, z: number) => number, z0: number, z1: number): Mesh {
+  const vertices: number[] = [], triangles: number[] = [];
+  for (const z of [z0, z1])
+    for (const f of [ro, ri])
+      for (let i = 0; i < nt; i++) { const th = (2 * Math.PI * i) / nt, r = f(th, z); vertices.push(r * Math.cos(th), r * Math.sin(th), z); }
+  const v = (l: number, s: number, i: number) => (l * 2 + s) * nt + (i % nt);
+  for (let i = 0; i < nt; i++) {
+    triangles.push(v(0, 0, i), v(0, 0, i + 1), v(1, 0, i + 1), v(0, 0, i), v(1, 0, i + 1), v(1, 0, i)); // outer side
+    triangles.push(v(0, 1, i), v(1, 1, i + 1), v(0, 1, i + 1), v(0, 1, i), v(1, 1, i), v(1, 1, i + 1)); // inner side
+    triangles.push(v(0, 0, i), v(0, 1, i), v(0, 1, i + 1), v(0, 0, i), v(0, 1, i + 1), v(0, 0, i + 1)); // bottom
+    triangles.push(v(1, 0, i), v(1, 0, i + 1), v(1, 1, i + 1), v(1, 0, i), v(1, 1, i + 1), v(1, 1, i)); // top
+  }
   return { vertices, triangles };
+}
+
+const merge = (a: Mesh, b: Mesh): Mesh => {
+  const n = a.vertices.length / 3;
+  return { vertices: [...a.vertices, ...b.vertices], triangles: [...a.triangles, ...b.triangles.map((t) => t + n)] };
+};
+
+/** Cut a shell at its rings: each triangle goes to the section its centre is in, and each cut gets closed by an annulus. */
+function split(m: Mesh, rings: Ring[]): Mesh[] {
+  const z0 = [0, ...rings.map((r) => r.z)];
+  const out = z0.map(() => ({ vertices: [] as number[], triangles: [] as number[], map: new Map<number, number>() }));
+  const idx = (s: number, v: number) => {
+    const o = out[s];
+    let j = o.map.get(v);
+    if (j === undefined) { o.map.set(v, (j = o.vertices.length / 3)); o.vertices.push(m.vertices[3 * v], m.vertices[3 * v + 1], m.vertices[3 * v + 2] - z0[s]); }
+    return j;
+  };
+  const T = m.triangles, Z = (v: number) => m.vertices[3 * v + 2];
+  for (let t = 0; t < T.length; t += 3) {
+    const zc = (Z(T[t]) + Z(T[t + 1]) + Z(T[t + 2])) / 3;
+    let s = 0;
+    while (s < rings.length && zc > rings[s].z) s++;
+    out[s].triangles.push(idx(s, T[t]), idx(s, T[t + 1]), idx(s, T[t + 2]));
+  }
+  rings.forEach(({ o, i: n }, c) => {
+    for (let i = 0; i < o.length; i++) {
+      const i1 = (i + 1) % o.length;
+      const [a, b] = [c, c + 1];
+      out[a].triangles.push(idx(a, o[i]), idx(a, o[i1]), idx(a, n[i1]), idx(a, o[i]), idx(a, n[i1]), idx(a, n[i])); // top of the lower section
+      out[b].triangles.push(idx(b, o[i]), idx(b, n[i]), idx(b, n[i1]), idx(b, o[i]), idx(b, n[i1]), idx(b, o[i1])); // bottom of the upper one
+    }
+  });
+  return out.map(({ vertices, triangles }) => ({ vertices, triangles }));
+}
+
+export const COUPLER_H = 20, COUPLER_WALL = 1.6, COUPLER_GAP = 0.3;
+export type Piece = { name: string; mesh: Mesh; z0: number };
+
+/** Height cuts so no section is taller than `maxH`. */
+export const shadeCuts = (p: ShadeParams, maxH: number) => {
+  const n = Math.max(1, Math.ceil(p.height / Math.max(20, maxH)));
+  return Array.from({ length: n - 1 }, (_, j) => Math.round(((p.height * (j + 1)) / n) * 1000) / 1000);
+};
+
+/** Coupler at a cut: a sleeve inside the shade, straight so it slides in, as wide as the narrowest inside over its height. */
+export function couplerRadius(p: ShadeParams, z: number) {
+  const Ri = innerRadius(p);
+  return (th: number) => {
+    let m = Infinity;
+    for (let d = -COUPLER_H / 2; d <= COUPLER_H / 2; d += 1) m = Math.min(m, Ri(th, clamp(z + d, 0, p.height)));
+    return m - COUPLER_GAP;
+  };
+}
+
+/**
+ * The shade as printed: sections no taller than `maxH` (couplers join them), and an optional floor at the spider end:
+ * a ring `t` thick from the hole out to the middle of the wall, so it fuses with the wall when sliced.
+ */
+export function shadePieces(p: ShadeParams, floor?: { t: number; holeR: number }, maxH = Infinity): Piece[] {
+  checkShade(p);
+  let { mesh, rings } = perforated(p) ? perforatedShell(p, maxH) : shell(p, undefined, shadeCuts(p, maxH));
+  const nt = resolution(p).nt;
+  if (floor) {
+    const R = shadeRadius(p), ro = (th: number, z: number) => R(th, z) - p.wall / 2;
+    for (let i = 0; i < 72; i++) if (ro((2 * Math.PI * i) / 72, 0) < floor.holeR + 1) throw new Error(`Shade spider end needs to be at least ${Math.ceil(2 * (floor.holeR + 1 + p.wall))} mm across for this holder`);
+    mesh = merge(mesh, prism(nt, ro, () => floor.holeR, 0, floor.t));
+  }
+  const secs = split(mesh, rings), many = secs.length > 1;
+  const z0 = [0, ...rings.map((r) => r.z)];
+  return [
+    ...secs.map((m, k) => ({ name: many ? `shade-${k + 1}` : "shade", mesh: m, z0: z0[k] })),
+    ...rings.map((r, k) => {
+      const ro = couplerRadius(p, r.z);
+      return { name: `coupler-${k + 1}`, mesh: prism(Math.min(nt, 360), ro, (th) => ro(th) - COUPLER_WALL, 0, COUPLER_H), z0: r.z - COUPLER_H / 2 };
+    }),
+  ];
 }

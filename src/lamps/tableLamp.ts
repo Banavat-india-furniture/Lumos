@@ -3,8 +3,8 @@ import { applyFit, fit, fitHeight } from "../hardware/features";
 import { innerRadius, shadeMesh, shadeRadius, type ShadeParams } from "../shapes/shade";
 import { hollowBody, revolveRZ, shadeLoft } from "../shapes/solids";
 import { clearance, sleeveWall } from "../shapes/joint";
-import { baseFormOf, baseFormParams, bulbWarnings, makeSpider, shadeOf, shadeParams, spiderRingR, SPIDER_H } from "./common";
-import type { LampType, Params, Pose, Vec3 } from "./types";
+import { baseFormOf, baseFormParams, bulbWarnings, mountParts, mountSize, shadeParts, shadeParams, shadeStep } from "./common";
+import type { LampType, Params, Part, Pose, Vec3 } from "./types";
 import type { FitCtx } from "../hardware/library";
 
 // Where the spider sits above the base: the shade ring is near the top of the holder body.
@@ -47,19 +47,17 @@ export const tableLamp: LampType = {
   id: "table-lamp",
   label: "Table lamp",
   params: [
-    { group: "Base", key: "baseStyle", label: "Base style", min: 0, max: 2, step: 1, default: 0, options: ["Plain", "Formed shell", "Tripod"],
-      hints: ["Exact CAD body; the holder fits straight into its top plate.", "Decorative printed shell; an exact mount insert drops into its top.", "Hub with 3 or 4 legs: printed, or wooden dowels in sockets."] },
+    { group: "Base", key: "baseStyle", label: "Base style", min: 0, max: 2, step: 1, default: 0, options: ["Plain", "Formed shell", "Tripod"] },
     { group: "Base", key: "baseH", label: "Height", min: 40, max: 400, step: 1, default: 120, unit: "mm" },
     { group: "Base", key: "baseBottomD", label: "Bottom Ø", min: 30, max: 300, step: 1, default: 130, unit: "mm", show: (p) => !tripod(p) },
     { group: "Base", key: "baseTopD", label: "Top Ø", min: 30, max: 300, step: 1, default: 80, unit: "mm", show: (p) => !tripod(p) },
     { group: "Base", key: "baseWall", label: "Wall", min: 1.2, max: 8, step: 0.1, default: 2.4, unit: "mm", show: (p) => !tripod(p) },
     { group: "Base", key: "topPlate", label: "Top plate", min: 3, max: 10, step: 0.1, default: 5, unit: "mm" },
-    { group: "Base", key: "baseRecess", label: "Holder sunk into the base (shade sits lower)", min: 0, max: 80, step: 0.5, default: 0, unit: "mm", show: formed },
+    { group: "Base", key: "baseRecess", label: "Holder sunk into base", min: 0, max: 80, step: 0.5, default: 0, unit: "mm", show: formed },
     { group: "Base", key: "legs", label: "Legs", min: 3, max: 4, step: 1, default: 3, show: tripod },
     { group: "Base", key: "legSplay", label: "Leg splay", min: 0, max: 30, step: 0.5, default: 12, unit: "°", show: tripod },
-    { group: "Base", key: "legD", label: "Leg Ø (dowel: measure yours)", min: 8, max: 40, step: 0.1, default: 18, unit: "mm", show: tripod },
-    { group: "Base", key: "legKind", label: "Legs are", min: 0, max: 1, step: 1, default: 0, options: ["Printed", "Wooden dowels"],
-      hints: ["Legs print as separate parts and push into the hub sockets.", "Only the hub prints; cut dowels to the length shown under Checks."], show: tripod },
+    { group: "Base", key: "legD", label: "Leg Ø", min: 8, max: 40, step: 0.1, default: 18, unit: "mm", show: tripod },
+    { group: "Base", key: "legKind", label: "Legs are", min: 0, max: 1, step: 1, default: 0, options: ["Printed", "Wooden dowels"], show: tripod },
     { group: "Base", key: "hubD", label: "Hub Ø", min: 40, max: 250, step: 1, default: 100, unit: "mm", show: tripod },
     { group: "Base", key: "hubH", label: "Hub height", min: 18, max: 60, step: 0.5, default: 26, unit: "mm", show: tripod },
     ...baseFormParams(formed),
@@ -67,7 +65,7 @@ export const tableLamp: LampType = {
   ],
   build: (p, ctx) => {
     const f = fit(ctx, p.topPlate);
-    const spider = { name: "spider", shape: makeSpider(p, ctx), pose: { at: [0, 0, spiderZ(p, ctx)] } as Pose };
+    const spider = mountParts(p, ctx, [0, 0, spiderZ(p, ctx)], false);
     if (formed(p)) {
       const { plugR, flangeR, shellH } = insertDims(p, ctx), w = sleeveWall(ctx), T = p.topPlate, rc = recess(p);
       if (f.radius > plugR - w - 1) throw new Error(`${ctx.holder.label} mount needs the base's top opening Ø at least ${Math.ceil(2 * (f.radius + w + 1 + clearance(ctx) + p.baseWall))} mm`);
@@ -78,7 +76,7 @@ export const tableLamp: LampType = {
         ? [[a, -L], [plugR, -L], [plugR, 0], [flangeR, 0], [flangeR, T], [a, T], [a, T - rc], [0, T - rc], [0, -rc], [a, -rc]]
         : [[a, -L], [plugR, -L], [plugR, 0], [flangeR, 0], [flangeR, T], [0, T], [0, 0], [a, 0]];
       const insert = applyFit(revolveRZ(outline), f, [0, 0, rc ? -rc : 0]).translate([0, 0, L]);
-      return [{ name: "insert", shape: insert, pose: { at: [0, 0, shellH - L] } }, spider];
+      return [{ name: "insert", shape: insert, pose: { at: [0, 0, shellH - L] } }, ...spider];
     }
     if (tripod(p)) {
       const g = tripodGeom(p, ctx);
@@ -92,7 +90,7 @@ export const tableLamp: LampType = {
         const sock = makeCylinder(g.sockR, SOCKET_L + 2, [g.rs - dir[0] * 2, 0, -2], dir).rotate((360 * i) / p.legs, [0, 0, 0], [0, 0, 1]);
         hub = hub.cut(sock);
       }
-      const parts = [{ name: "hub", shape: hub, pose: { at: [0, 0, g.hubZ0] } as Pose }, spider];
+      const parts: Part[] = [{ name: "hub", shape: hub, pose: { at: [0, 0, g.hubZ0] } as Pose }, ...spider];
       if (!p.legKind)
         for (let i = 0; i < p.legs; i++) {
           const phi = (2 * Math.PI * i) / p.legs, S = [g.rs * Math.cos(phi) - Math.sin(g.a) * SOCKET_L * Math.cos(phi), g.rs * Math.sin(phi) - Math.sin(g.a) * SOCKET_L * Math.sin(phi), g.hubZ0 + Math.cos(g.a) * SOCKET_L];
@@ -106,18 +104,18 @@ export const tableLamp: LampType = {
     if (f.radius > rt - p.baseWall - 1) throw new Error(`${ctx.holder.label} mount needs a base top Ø of at least ${Math.ceil(2 * (f.radius + p.baseWall + 1))} mm`);
     let base = applyFit(hollowBody(rb, rt, p.baseH, p.baseWall, p.topPlate), f, [0, 0, p.baseH - p.topPlate]);
     base = base.cut(makeCylinder(4 + ctx.printer.holeComp / 2, rb + 10, [0, 0, 3], [1, 0, 0])); // cable exit arch at the bottom edge
-    return [{ name: "base", shape: base }, spider];
+    return [{ name: "base", shape: base }, ...spider];
   },
   meshParts: (p, ctx) => [
     ...(formed(p) ? [{ name: "base", mesh: shadeMesh(shellOf(p), NOTCH) }] : []),
-    { name: "shade", mesh: shadeMesh(shadeOf(p)), pose: { at: [0, 0, spiderZ(p, ctx)] } },
+    ...shadeParts(p, ctx, [0, 0, spiderZ(p, ctx)], false),
   ],
-  stepFor: (name, p) => shadeLoft(name === "base" ? shellOf(p) : shadeOf(p)),
+  stepFor: (name, p, ctx) => (name === "base" ? shadeLoft(shellOf(p)) : shadeStep(name, p, ctx)),
   size: (p, ctx): Record<string, Vec3> => {
-    const r = spiderRingR(p, ctx), w = Math.max(p.baseBottomD, p.baseTopD), spider = [2 * r, 2 * r, SPIDER_H] as [number, number, number];
-    if (formed(p)) { const { flangeR } = insertDims(p, ctx); return { insert: [2 * flangeR, 2 * flangeR, Math.max(PLUG_L, recess(p)) + p.topPlate + fitHeight(ctx)], spider }; }
-    if (tripod(p)) return { hub: [p.hubD, p.hubD, p.hubH + fitHeight(ctx)], spider, ...(p.legKind ? {} : Object.fromEntries(Array.from({ length: p.legs }, (_, i) => [`leg-${i + 1}`, [p.legD, p.legD, tripodGeom(p, ctx).L] as Vec3]))) };
-    return { base: [w, w, p.baseH + fitHeight(ctx)], spider };
+    const w = Math.max(p.baseBottomD, p.baseTopD), spider = mountSize(p, ctx);
+    if (formed(p)) { const { flangeR } = insertDims(p, ctx); return { insert: [2 * flangeR, 2 * flangeR, Math.max(PLUG_L, recess(p)) + p.topPlate + fitHeight(ctx)], ...spider }; }
+    if (tripod(p)) return { hub: [p.hubD, p.hubD, p.hubH + fitHeight(ctx)], ...spider, ...(p.legKind ? {} : Object.fromEntries(Array.from({ length: p.legs }, (_, i) => [`leg-${i + 1}`, [p.legD, p.legD, tripodGeom(p, ctx).L] as Vec3]))) };
+    return { base: [w, w, p.baseH + fitHeight(ctx)], ...spider };
   },
   warn: (p, ctx) => [...bulbWarnings(p, ctx), ...(tripod(p) && p.legKind ? [`Cut ${p.legs} dowels Ø${p.legD} mm to ${tripodGeom(p, ctx).L.toFixed(1)} mm (${SOCKET_L} mm goes into the hub).`] : [])],
 };

@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BufferAttribute, BufferGeometry } from "three";
 import { zipSync } from "fflate";
 import { lampById, lampTypes } from "./lamps";
-import { defaults, type Param, type Params, type Pose, type Vec3 } from "./lamps/types";
+import { defaults, maxOf, type Param, type Params, type Pose, type Vec3 } from "./lamps/types";
+import { bedFit, MIN_WALL, overhangs, thinWalls } from "./cad/printability";
 import { FILAMENTS } from "./catalogue/filaments";
 import { CataloguePanel } from "./catalogue/CataloguePanel";
 import type { ExportPart, PreviewPart } from "./cad/build";
@@ -107,7 +108,7 @@ const loadPrefs = (): ViewPrefs => {
     return { cam: { ...CAMERA_DEFAULT, ...v.cam }, shadeOpacity: typeof v.shadeOpacity === "number" ? v.shadeOpacity : 0.5 };
   } catch { return { cam: CAMERA_DEFAULT, shadeOpacity: 0.5 }; }
 };
-const COLOUR_GROUP = "Filament colours (preview)";
+const COLOUR_GROUP = "Filament colours";
 const KINDS: [string, string][] = [["default", "Preview"], ["petg", "PETG Translucent"], ["matte", "PLA Matte"], ["plus", "PLA+"], ["stone", "PLA Stone"], ["wood", "PLA Wood"], ["silk", "PLA Silk"]];
 const VIEWS: [View, string, string][] = [["iso", "3/4 view", "0"], ["front", "Front", "1"], ["side", "Side", "3"], ["top", "Top", "7"]];
 const SHADINGS: [Shading, string][] = [["solid", "Solid"], ["xray", "X-ray"], ["wire", "Wireframe"]];
@@ -115,6 +116,17 @@ const TOOLS: [Tool, string, IconName, string][] = [["select", "Select", "select"
 const LAYER = 0.2; // shortcut: printers carry no layer height yet; 0.2 mm is the common FDM default
 
 /** Filament dropdown grouped by material, with a colour chip. */
+/** Number box that lets you type freely: a value in range applies as you type, anything else is clamped when you leave the box. */
+function NumField({ value, min, max, step, label, commit }: { value: number; min: number; max: number; step: number; label: string; commit: (v: number) => void }) {
+  const [text, setText] = useState<string | null>(null);
+  const done = () => { if (text !== null && text.trim() !== "" && isFinite(+text)) commit(Math.min(max, Math.max(min, +text))); setText(null); };
+  return (
+    <input type="number" min={min} max={max} step={step} value={text ?? value} aria-label={label}
+      onChange={(e) => { const t = e.target.value, n = +t; setText(t); if (t.trim() !== "" && isFinite(n) && n >= min && n <= max) commit(n); }}
+      onBlur={done} onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()} />
+  );
+}
+
 function ColourSelect({ label, value, set }: { label: string; value: number; set: (i: number) => void }) {
   return (
     <label className="field">
@@ -194,7 +206,7 @@ export default function App() {
   const ctx = useMemo<FitCtx>(() => ({
     holder: { ...holder, dims: { ...holder.dims, ...hw.overrides[holder.id] } },
     mount: hw.mount,
-    printer: { ...PRINTERS.find((p) => p.id === hw.printerId)!, holeComp: hw.holeComp },
+    printer: { ...PRINTERS.find((p) => p.id === hw.printerId)!, holeComp: hw.holeComp, bed: hw.bed },
   }), [hw, holder]);
   const setDim = (k: keyof Dims, v: number) =>
     setHw({ ...hw, overrides: { ...hw.overrides, [holder.id]: { ...hw.overrides[holder.id], [k]: v } } });
@@ -238,6 +250,13 @@ export default function App() {
   };
   const warnings = useMemo(() => { try { return type.warn?.(params, ctx) ?? []; } catch { return []; } }, [type, params, ctx]);
   const error = meshParts.error || (status.startsWith("Error") ? status : "");
+  // Printability per part, cached by its vertex array (parts are rebuilt objects every render, their meshes are not).
+  const printCache = useRef(new WeakMap<object, { faces: number[]; area: number; size: number[] }>());
+  const printOf = (q: Shown) => {
+    let r = printCache.current.get(q.vertices);
+    if (!r) { r = { ...overhangs(q.vertices, q.triangles), size: bedFit(q.vertices, [Infinity, Infinity, Infinity]).size }; printCache.current.set(q.vertices, r); }
+    return r;
+  };
   // Inactive lamps show the parts they had when last active, so only the active lamp rebuilds while sliders move.
   type Snap = { typeId: string; params: Params; design?: Design; ctx: FitCtx; parts: Shown[] };
   const snaps = useRef(new Map<string, Snap>());
@@ -348,6 +367,7 @@ export default function App() {
   const [shading, setShading] = useState<Shading>("solid");
   const [tool, setTool] = useState<Tool>("select");
   const [bulbs, setBulbs] = useState(false);
+  const [showOh, setShowOh] = useState(true);
   const [section, setSection] = useState({ on: false, angle: 0, offset: 0 });
   const [slice, setSlice] = useState({ on: false, z: 0 });
   const [sliceRange, setSliceRange] = useState<[number, number] | null>(null);
@@ -375,14 +395,24 @@ export default function App() {
   const pickView = (v: View) => { setView(v); frame(); };
   const dist = measure.length === 2 ? Math.hypot(...measure[0].map((v, i) => v - measure[1][i])) : null;
 
+  const printWarnings = error ? [] : [
+    ...thinWalls(type, params).map((w) => `Wall thinner than ${MIN_WALL} mm: ${w}`),
+    ...parts.flatMap((q) => {
+      const r = printOf(q), out: string[] = [];
+      if (r.area >= 1) out.push(`${q.name}: ${r.area >= 100 ? `${(r.area / 100).toFixed(1)} cm²` : `${r.area.toFixed(0)} mm²`} overhangs past 45° (shown red), may need support`);
+      if (!bedFit([0, 0, 0, ...r.size], ctx.printer.bed).fits)
+        out.push(`${q.name} is ${r.size.map((s) => Math.round(s)).join(" × ")} mm, bigger than the printer (${ctx.printer.bed.join(" × ")} mm)`);
+      return out;
+    }),
+  ];
+  const allWarnings = [...warnings, ...printWarnings];
   const shown = type.params.filter((p) => (!p.show || p.show(params)) && p.group !== COLOUR_GROUP);
   const hasColours = type.params.some((p) => p.key === "shadeColour");
-  const nominal = MOUNT_DIMS[hw.mount].filter((k) => ctx.holder.dims[k] === holder.dims[k]).length;
 
   // ---------- Menus ----------
   const menus: Menu[] = [
     { label: "File", items: [
-      { label: "New project", keys: ["Ctrl+Alt+N"], run: () => { snaps.current.clear(); setDoc(() => newDoc()); setSel(null); savedDoc.current = null; setNote("New project · Ctrl+Z brings the old one back"); } },
+      { label: "New project", keys: ["Ctrl+Alt+N"], run: () => { snaps.current.clear(); setDoc(() => newDoc()); setSel(null); savedDoc.current = null; setNote("New project"); } },
       { label: "Open project…", keys: ["Ctrl+O"], run: () => openInput.current?.click() },
       { label: "Save project", keys: ["Ctrl+S"], run: saveFile },
       "-",
@@ -415,6 +445,7 @@ export default function App() {
       { label: "Grid", keys: ["Shift+G"], run: () => setGrid(!grid), checked: grid },
       { label: "Section view", keys: ["Shift+S"], run: () => setSection({ ...section, on: !section.on }), checked: section.on },
       { label: "Light bulbs on", keys: ["L"], run: () => setBulbs(!bulbs), checked: bulbs },
+      { label: "Overhangs", keys: ["Shift+O"], run: () => setShowOh(!showOh), checked: showOh },
       "-",
       { label: "Tools panel", keys: ["T"], run: () => shell.set({ ca: !shell.sizes.ca }), checked: !shell.sizes.ca },
       { label: "Output panel", keys: ["N"], run: () => shell.set({ cb: !shell.sizes.cb }), checked: !shell.sizes.cb },
@@ -451,13 +482,11 @@ export default function App() {
             <select value={v} onChange={(e) => setParams({ ...params, [p.key]: +e.target.value }, true)}>
               {p.options.map((o, i) => <option key={o} value={i}>{o}</option>)}
             </select>
-            {p.hints && <small className="muted">{p.hints[v]}</small>}
           </div>
         ) : (
           <div className="row slider">
-            <input type="range" min={p.min} max={p.max} step={p.step} value={v} aria-label={p.label} onChange={(e) => setParams({ ...params, [p.key]: +e.target.value })} />
-            <input type="number" min={p.min} max={p.max} step={p.step} value={v} aria-label={`${p.label} value`}
-              onChange={(e) => setParams({ ...params, [p.key]: Math.min(p.max, Math.max(p.min, +e.target.value)) })} />
+            <input type="range" min={p.min} max={Math.max(p.max, v)} step={p.step} value={v} aria-label={p.label} onChange={(e) => setParams({ ...params, [p.key]: +e.target.value })} />
+            <NumField value={v} min={p.min} max={maxOf(p)} step={p.step} label={`${p.label} value`} commit={(x) => setParams({ ...params, [p.key]: x })} />
           </div>
         )}
       </label>
@@ -545,18 +574,18 @@ export default function App() {
         <>
           {MOUNT_DIMS[hw.mount].map((k) => (
             <label key={k} className="field">
-              <span>{DIM_LABELS[k]}{ctx.holder.dims[k] === holder.dims[k] && <em> · nominal</em>}</span>
+              <span>{DIM_LABELS[k]}</span>
               <input type="number" min={0} step={k === "bossCount" ? 1 : 0.05} value={ctx.holder.dims[k]} onChange={(e) => setDim(k, Math.max(0, +e.target.value))} />
             </label>
           ))}
           <button onClick={() => setHw({ ...hw, overrides: { ...hw.overrides, [holder.id]: {} } })}>Reset to standard</button>
         </>
-      ), { extra: nominal > 0 ? <small className="note">{nominal} nominal</small> : undefined })}
+      ))}
       {group("hw:printer", "Printer", "hardware", (
         <>
           <label className="field">
             <span>Printer type</span>
-            <select value={hw.printerId} onChange={(e) => setHw({ ...hw, printerId: e.target.value, holeComp: PRINTERS.find((p) => p.id === e.target.value)!.holeComp })}>
+            <select value={hw.printerId} onChange={(e) => { const pr = PRINTERS.find((p) => p.id === e.target.value)!; setHw({ ...hw, printerId: pr.id, holeComp: pr.holeComp, bed: pr.bed }); }}>
               {PRINTERS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
             </select>
           </label>
@@ -564,6 +593,11 @@ export default function App() {
             <span title="Added to every hole Ø">Hole compensation (mm)</span>
             <input type="number" min={0} max={2} step={0.05} value={hw.holeComp} onChange={(e) => setHw({ ...hw, holeComp: Math.min(2, Math.max(0, +e.target.value)) })} />
           </label>
+          {(["X", "Y", "Z"] as const).map((a, i) => (
+            <label key={a} className="field"><span>Build volume {a} (mm)</span>
+              <NumField value={hw.bed[i]} min={50} max={2000} step={1} label={`Build volume ${a}`} commit={(v) => { const bed = [...hw.bed] as HwState["bed"]; bed[i] = v; setHw({ ...hw, bed }); }} />
+            </label>
+          ))}
         </>
       ))}
     </>
@@ -571,7 +605,6 @@ export default function App() {
 
   const exportTab = (
     <>
-      {parts.length === 0 && <p className="muted">{error ? "Fix the error to export." : "Building parts…"}</p>}
       {parts.map((p) => (
         <div key={p.name} className="part">
           <strong title={p.name}>{p.name}</strong>
@@ -580,7 +613,6 @@ export default function App() {
             <option value="stl">STL</option><option value="3mf">3MF</option><option value="step">STEP</option>
           </select>
           <button className="icon-btn" onClick={() => savePart(p.name, fmt[p.name] ?? "stl")} title={`Download ${p.name}`} aria-label={`Download ${p.name}`}><Icon name="download" /></button>
-          {p.name === "shade" && params.pattern > 0 && (fmt.shade ?? "stl") === "step" && <small className="muted span">STEP is the outer form without holes; print from STL/3MF.</small>}
         </div>
       ))}
       {parts.length > 0 && <button className="primary wide" onClick={zipAll}><Icon name="zip" /> All parts (.zip)</button>}
@@ -603,17 +635,15 @@ export default function App() {
           <ColourSelect label="Shade" value={params.shadeColour ?? 0} set={(i) => setParams({ ...params, shadeColour: i }, true)} />
           <ColourSelect label="Base & parts" value={params.baseColour ?? 0} set={(i) => setParams({ ...params, baseColour: i }, true)} />
         </>
-      ) : <p className="muted">Filament colours apply to lamps with a shade.</p>}
+      ) : null}
       {opacityField}
-      <small className="muted">Preview only: printed colour varies by batch and light.</small>
     </>
   );
 
   const checksTab = (
     <>
-      {warnings.length ? <ul className="checks">{warnings.map((w) => <li key={w}><Icon name="warn" /><span>{w}</span></li>)}</ul>
-        : <p className="ok"><Icon name="checks" /> No fit or clearance issues found.</p>}
-      {nominal > 0 && <p className="muted">{nominal} holder size{nominal > 1 ? "s are" : " is"} still nominal. Measure yours under Hardware → Measured sizes.</p>}
+      {allWarnings.length ? <ul className="checks">{allWarnings.map((w) => <li key={w}><Icon name="warn" /><span>{w}</span></li>)}</ul>
+        : <p className="ok"><Icon name="checks" /> No issues found.</p>}
     </>
   );
 
@@ -682,6 +712,7 @@ export default function App() {
             <button className="icon-btn" aria-pressed={grid} onClick={() => setGrid(!grid)} title="Grid (Shift+G)" aria-label="Grid"><Icon name="grid" /></button>
             <button className="icon-btn" aria-pressed={section.on} onClick={() => setSection({ ...section, on: !section.on })} title="Section view (Shift+S)" aria-label="Section view"><Icon name="section" /></button>
             <button className="icon-btn bulb" aria-pressed={bulbs} onClick={() => setBulbs(!bulbs)} title="Light bulbs (L)" aria-label="Light bulbs"><Icon name="bulb" /></button>
+            <button className="icon-btn" aria-pressed={showOh} onClick={() => setShowOh(!showOh)} title="Overhangs past 45° (Shift+O)" aria-label="Overhangs"><Icon name="overhang" /></button>
           </div>
           {section.on && (
             <div className="seg fields" role="group" aria-label="Section plane">
@@ -689,7 +720,7 @@ export default function App() {
               <label title="Section offset (mm)"><span>±</span><input type="number" step={5} value={section.offset} aria-label="Section offset (mm)" onChange={(e) => setSection({ ...section, offset: +e.target.value || 0 })} /></label>
             </div>
           )}
-          {warnings.length > 0 && <button className="warn-btn" onClick={() => { setTabB("checks"); if (sizes.cb) shell.set({ cb: false }); }} title="Open fit checks"><Icon name="warn" /> {warnings.length}</button>}
+          {allWarnings.length > 0 && <button className="warn-btn" onClick={() => { setTabB("checks"); if (sizes.cb) shell.set({ cb: false }); }} title="Open checks"><Icon name="warn" /> {allWarnings.length}</button>}
         </div>
         <div className="canvas">
           {hasWebGL ? (
@@ -697,7 +728,7 @@ export default function App() {
               bulbs={bulbs} bulb={{ d: ctx.holder.dims.bulbD ?? 0, l: ctx.holder.dims.bulbL ?? 0, len: ctx.holder.dims.length ?? 0 }}
               section={section} slice={slice} tool={tool} sel={sel} select={(s, lamp) => { setSel(s); if (lamp) activate(lamp); }} place={place}
               measure={measure} addMeasure={(q) => setMeasure((m) => (m.length >= 2 ? [q] : [...m, q]))} onSliceRange={onSliceRange}
-              view={view} fitKey={`${act.id}|${typeId}|${hw.holderId}|${hw.mount}|${refit}`}
+              overhangOf={showOh ? (q) => printOf(q).faces : undefined} view={view} fitKey={`${act.id}|${typeId}|${hw.holderId}|${hw.mount}|${refit}`}
               extras={<>
                 {isDesigner && design.find((f) => f.id === selected) && <Ghost f={design.find((f) => f.id === selected)!} ctx={ctx} />}
                 {overlay && <SampleGhost mesh={overlay} pose={meshParts.parts.find((p) => p.name === "shade")?.pose ?? {}} />}
@@ -717,7 +748,7 @@ export default function App() {
 
       <Panel side="b" portrait={portrait} active={tabB} setActive={setTabB} size={sizes.b} collapsed={sizes.cb}
         resize={(b) => shell.set({ b })} toggle={() => shell.set({ cb: !sizes.cb })}
-        tabs={[{ id: "export", label: "Export", icon: "export" }, { id: "colours", label: "Colours", icon: "colours" }, { id: "checks", label: "Checks", icon: "checks", badge: warnings.length }]}>
+        tabs={[{ id: "export", label: "Export", icon: "export" }, { id: "colours", label: "Colours", icon: "colours" }, { id: "checks", label: "Checks", icon: "checks", badge: allWarnings.length }]}>
         {tabB === "export" && exportTab}
         {tabB === "colours" && coloursTab}
         {tabB === "checks" && checksTab}
@@ -728,8 +759,7 @@ export default function App() {
         <span className="sb-mid">{act.name} · {parts.length} part{parts.length === 1 ? "" : "s"} · {doc.lamps.length} lamp{doc.lamps.length === 1 ? "" : "s"}</span>
         <span className="sb-right">
           {slice.on && sliceRange ? `Z ${Math.min(slice.z, sliceRange[1]).toFixed(1)} mm · layer ${sliceLayer} / ${layers} at ${LAYER} mm`
-            : tool === "measure" ? (dist !== null ? `Distance ${dist.toFixed(1)} mm` : "Measure: click two points (Shift snaps to a corner)")
-            : tool === "move" || tool === "rotate" ? "Drag the gizmo · Esc to finish" : sel ? `Selected ${sel.part}` : "Click a part to select · ? for shortcuts"}
+            : tool === "measure" && dist !== null ? `Distance ${dist.toFixed(1)} mm` : sel ? `Selected ${sel.part}` : ""}
         </span>
       </footer>
 
@@ -750,7 +780,6 @@ export default function App() {
       </Dialog>
       <Dialog title="About Lumos" open={dialog === "about"} close={() => setDialog("")}>
         <p>Lumos makes parametric, 3D-printable lamps as exact CAD (STEP) and print meshes (STL, 3MF). Holder mounts are sized from the hardware you measure.</p>
-        <p className="muted">Mouse: left-drag orbits, right-drag pans, wheel zooms. Click a part to select it.</p>
       </Dialog>
     </div>
   );

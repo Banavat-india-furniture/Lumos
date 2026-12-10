@@ -36,10 +36,6 @@ export function CataloguePanel({ apply }: { apply: (typeId: string, params: Para
         <button className="primary" onClick={() => load(code, size)} title="Replace the active lamp with this design">Load</button>
         <button onClick={() => load(code, size, true)} title="Add this design to the scene as a new lamp">Add to scene</button>
       </div>
-      <details className="group">
-        <summary><span className="g-title">Details</span><small>{d.kind}</small></summary>
-        <small className="muted">{d.kind} · {d.colours.join(" / ")}. Proportions are matched to the catalogue photo; measure yours and adjust under Shape.</small>
-      </details>
     </section>
   );
 }

@@ -54,12 +54,14 @@ export const HOLDERS: Holder[] = [
   { id: "LED", label: "LED module (round board)", mounts: ["bosses"], dims: { skirt: 0, body: 50, length: 10, nippleOD: 0, nutAF: 0, nutT: 0, cable: 6, boltCircle: 40, bossCount: 2, seat: 0, bulbD: 0, bulbL: 0 } },
 ];
 
-export type Printer = { id: string; label: string; holeComp: number; interference: number; minWall: number };
+/** `bed`: build volume X × Y × Z, mm. Parts taller than Z are cut into sections. */
+export type Printer = { id: string; label: string; holeComp: number; interference: number; minWall: number; bed: [number, number, number] };
+export const BED: [number, number, number] = [220, 220, 250];
 
 export const PRINTERS: Printer[] = [
-  { id: "fdm04", label: "FDM, 0.4 mm nozzle", holeComp: 0.2, interference: 0.2, minWall: 0.8 },
-  { id: "fdm06", label: "FDM, 0.6–0.8 mm nozzle", holeComp: 0.3, interference: 0.3, minWall: 1.2 },
-  { id: "resin", label: "Resin / SLA", holeComp: 0.1, interference: 0.1, minWall: 0.6 },
+  { id: "fdm04", label: "FDM, 0.4 mm nozzle", holeComp: 0.2, interference: 0.2, minWall: 0.8, bed: BED },
+  { id: "fdm06", label: "FDM, 0.6–0.8 mm nozzle", holeComp: 0.3, interference: 0.3, minWall: 1.2, bed: BED },
+  { id: "resin", label: "Resin / SLA", holeComp: 0.1, interference: 0.1, minWall: 0.6, bed: [190, 120, 200] },
 ];
 
 export type FitCtx = { holder: Holder; mount: Mount; printer: Printer };

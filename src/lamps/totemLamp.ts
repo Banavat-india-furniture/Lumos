@@ -6,8 +6,8 @@ import { hollowBody } from "../shapes/solids";
 import type { LampType, Params, Part } from "./types";
 
 const CAP_T = 3, PLUG_L = 8;
-const segments = (p: Params) => {
-  const n = Math.ceil(p.colH / (p.maxSeg - JOINT_L));
+const segments = (p: Params, ctx: FitCtx) => {
+  const n = Math.ceil(p.colH / (ctx.printer.bed[2] - JOINT_L));
   return { n, L: p.colH / n };
 };
 const round = (p: Params) => p.sides < 3;
@@ -23,18 +23,17 @@ const prism = (p: Params, h: number, twist: number) => {
 // Light column: holder in the base points up into a stack of thin, printable column pieces closed by a cap.
 export const totemLamp: LampType = {
   id: "totem-lamp",
-  label: "Totem lamp (multi-part)",
+  label: "Totem lamp",
   params: [
     { group: "Base", key: "baseD", label: "Ø", min: 60, max: 400, step: 1, default: 150, unit: "mm" },
     { group: "Base", key: "baseH", label: "Height", min: 25, max: 200, step: 1, default: 50, unit: "mm" },
     { group: "Base", key: "baseWall", label: "Wall", min: 1.6, max: 8, step: 0.1, default: 2.4, unit: "mm" },
     { group: "Base", key: "basePlate", label: "Holder plate", min: 3, max: 10, step: 0.1, default: 5, unit: "mm" },
-    { group: "Column", key: "colD", label: "Ø (across corners)", min: 60, max: 400, step: 1, default: 130, unit: "mm" },
+    { group: "Column", key: "colD", label: "Ø across corners", min: 60, max: 400, step: 1, default: 130, unit: "mm" },
     { group: "Column", key: "colH", label: "Height", min: 100, max: 1600, step: 5, default: 600, unit: "mm" },
-    { group: "Column", key: "sides", label: "Sides (0 = round)", min: 0, max: 12, step: 1, default: 6 },
+    { group: "Column", key: "sides", label: "Sides", min: 0, max: 12, step: 1, default: 6 },
     { group: "Column", key: "twist", label: "Twist over full height", min: -360, max: 360, step: 1, default: 60, unit: "°" },
     { group: "Column", key: "colWall", label: "Wall", min: 0.8, max: 5, step: 0.1, default: 1.6, unit: "mm" },
-    { group: "Column", key: "maxSeg", label: "Max piece height (your printer)", min: 100, max: 500, step: 5, default: 250, unit: "mm" },
   ],
   build: (p, ctx: FitCtx) => {
     const bR = boreR(p), f = fit(ctx, p.basePlate);
@@ -48,7 +47,7 @@ export const totemLamp: LampType = {
     let base = applyFit(hollowBody(rb, rb, p.baseH, p.baseWall, p.basePlate), f, [0, 0, p.baseH - p.basePlate]).fuse(sleeve(bR, p.baseH, ctx));
     base = base.cut(makeCylinder(4 + ctx.printer.holeComp / 2, rb + 10, [0, 0, 3], [1, 0, 0]));
 
-    const { n, L } = segments(p), tw = p.twist / n;
+    const { n, L } = segments(p, ctx), tw = p.twist / n;
     const pieces: Part[] = Array.from({ length: n }, (_, i) => {
       let s = prism(p, L, tw).rotate(i * tw, [0, 0, 0], [0, 0, 1]); // twist continues across joints
       if (i < n - 1) s = s.fuse(sleeve(bR, L, ctx));
@@ -63,7 +62,7 @@ export const totemLamp: LampType = {
     ];
   },
   size: (p, ctx) => {
-    const { n, L } = segments(p);
+    const { n, L } = segments(p, ctx);
     const s: Record<string, [number, number, number]> = { base: [p.baseD, p.baseD, p.baseH + Math.max(JOINT_L, fitHeight(ctx))], cap: [p.colD, p.colD, CAP_T + PLUG_L] };
     for (let i = 0; i < n; i++) s[`column-${i + 1}`] = [p.colD, p.colD, L + (i < n - 1 ? JOINT_L : 0)];
     return s;

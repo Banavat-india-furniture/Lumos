@@ -71,7 +71,6 @@ export function SamplePanel({ file, setFile, meshStep, apply, setOverlay }: Prop
 
   return (
     <section className="sample stack">
-      <small>Load a sample shade (STL, 3MF or STEP) or drop it on the 3D view. Lumos measures it and fits the shade settings.</small>
       <label className="file-pick">
         <input type="file" accept=".stl,.3mf,.step,.stp" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
         <span className="btn">Choose file…</span>
@@ -101,7 +100,7 @@ export function SamplePanel({ file, setFile, meshStep, apply, setOverlay }: Prop
               <tr><td>Fit error</td><td>{fit.rms.toFixed(2)} mm average, {fit.maxErr.toFixed(2)} mm worst</td></tr>
             </tbody>
           </table>
-          {fit.rms > 1 && <small className="warn">The sample does not follow Lumos's shade shape closely (mounts, flanges or a non-round outline count as error). Treat the values as a starting point.</small>}
+          {fit.rms > 1 && <small className="warn">The sample does not follow Lumos's shade shape closely.</small>}
           <label className="dim"><span>Show sample over the lamp</span><input type="checkbox" checked={show} onChange={(e) => setShow(e.target.checked)} /></label>
           <div className="row">
             <button onClick={() => use(values!)}>Apply to lamp</button>
@@ -125,7 +124,6 @@ export function SamplePanel({ file, setFile, meshStep, apply, setOverlay }: Prop
         </label>
       )}
       {msg && <small className={msg.startsWith("Error") ? "warn" : ""} role="status">{msg}</small>}
-      <small>Mount holes and non-round outlines are not measured: set the holder under Hardware.</small>
     </section>
   );
 }

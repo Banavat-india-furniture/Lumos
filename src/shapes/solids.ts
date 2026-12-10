@@ -12,18 +12,33 @@ export function revolveRZ(pts: [number, number][]): Shape3D {
 export const hollowBody = (rBottom: number, rTop: number, h: number, wall: number, top: number) =>
   revolveRZ([[rBottom - wall, 0], [rBottom, 0], [rTop, h], [0, h], [0, h - top], [rTop - wall, h - top]]);
 
-/** Spider: hub (holder goes through) + 3 spokes + outer ring that sits inside the shade's edge. Ring z ∈ [0, h], hub and spokes z ∈ [0, hubH]. */
-export function spider(hubR: number, ringR: number, h: number, hubH: number): Shape3D {
+/** Spider: hub (holder goes through) + `arms` spokes + outer ring the shade's floor rests on. Ring z ∈ [0, h], hub and spokes z ∈ [0, hubH]. */
+export function spider(hubR: number, ringR: number, h: number, hubH: number, arms = 3): Shape3D {
   const ring = makeCylinder(ringR, h).cut(makeCylinder(ringR - 3, h + 2, [0, 0, -1]));
   let s: Shape3D = ring.fuse(makeCylinder(hubR, hubH));
-  for (const a of [0, 120, 240]) s = s.fuse(makeBaseBox(ringR - 1, 5, hubH).translate([(ringR - 1) / 2, 0, 0]).rotate(a, [0, 0, 0], [0, 0, 1]));
+  for (let k = 0; k < arms; k++) { const a = (360 * k) / arms; s = s.fuse(makeBaseBox(ringR - 1, 5, hubH).translate([(ringR - 1) / 2, 0, 0]).rotate(a, [0, 0, 0], [0, 0, 1])); }
   return s;
 }
 
-/** Exact outer form of a decorative shade, for STEP export (solid; shell it in CAD if needed). */
-export function shadeLoft(p: ShadeParams): Shape3D {
-  const oc = getOC(), R = shadeRadius(p);
-  const { sharp, nt: pts, zs } = surfaceGrid(p), n = zs.length - 1;
+/** Washer (z ∈ [0, t]) with `n` square posts 3 mm wide at radius `postR`, `postH` tall above it. */
+export function postRing(outerR: number, t: number, n: number, postR: number, postH: number): Shape3D {
+  let s: Shape3D = makeCylinder(outerR, t);
+  for (let k = 0; k < n; k++) s = s.fuse(makeBaseBox(3, 3, postH).translate([postR, 0, t]).rotate((360 * k) / n, [0, 0, 0], [0, 0, 1]));
+  return s;
+}
+
+/** Exact outer form of a decorative shade, for STEP export (solid; shell it in CAD if needed). `range` exports one height section, moved down to z = 0. */
+export function shadeLoft(p: ShadeParams, range?: [number, number]): Shape3D {
+  const R = shadeRadius(p);
+  const { sharp, nt, zs } = surfaceGrid(p);
+  if (!range) return loft(R, nt, zs, sharp);
+  const [a, b] = range;
+  return loft((th, z) => R(th, z + a), nt, [a, ...zs.filter((z) => z > a + 0.01 && z < b - 0.01), b].map((z) => z - a), sharp);
+}
+
+/** Solid through r = R(θ, z) on a (θ, z) grid, flat caps at the end rows. */
+export function loft(R: (th: number, z: number) => number, pts: number, zs: number[], sharp: boolean): Shape3D {
+  const oc = getOC(), n = zs.length - 1;
   // One surface through the (θ, z) grid, periodic in θ (see surfaceGrid). Lofting fitted rings instead
   // crashed OCC (16 ribs, Ø140), took up to 17 min (square teeth) or wrote 70 MB files.
   const grid = new oc.NCollection_Array2_gp_Pnt(1, pts, 1, n + 1);

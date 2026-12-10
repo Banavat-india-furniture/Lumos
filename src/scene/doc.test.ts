@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { cleanParams, hwDefault, loadProject, MAX_LAMPS, newDoc, newLamp, push, redo, saveProject, undo, validHw } from "./doc";
 import { lampById } from "../lamps";
+import { MAX_MM } from "../lamps/types";
 
 describe("history", () => {
   it("pushes, merges drags, undoes and redoes", () => {
@@ -46,12 +47,12 @@ describe("project files", () => {
     expect(() => loadProject(JSON.stringify({ format: "lumos", version: 1, doc: { lamps: [{ typeId: "rocket" }] } }))).toThrow(/no lamps/);
   });
   it("drops unknown types and clamps values", () => {
-    const t = lampById("table-lamp"), h = t.params.find((p) => p.key === "shadeH")!;
+    const t = lampById("table-lamp");
     const f = { format: "lumos", version: 1, doc: { lamps: [{ typeId: "rocket" }, { typeId: "table-lamp", params: { shadeH: 1e9, shadeStyle: 0.7, junk: 5, ribs: "x" }, at: [1e9, "a"], name: 3 }] }, hw: { holderId: "nope" } };
     const { doc, hw } = loadProject(JSON.stringify(f));
     expect(doc.lamps.length).toBe(1);
     const p = doc.lamps[0].params;
-    expect(p.shadeH).toBe(h.max);
+    expect(p.shadeH).toBe(MAX_MM); // lengths are not capped at the slider end
     expect(p.shadeStyle).toBe(1);
     expect(p.junk).toBeUndefined();
     expect(p.ribs).toBe(t.params.find((q) => q.key === "ribs")!.default);

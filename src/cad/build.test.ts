@@ -3,7 +3,8 @@ import opencascade from "replicad-opencascadejs";
 import { importSTEP, measureVolume, setOC } from "replicad";
 import { unzipSync, strFromU8 } from "fflate";
 import { buildLamp, exportMeshParts } from "./build";
-import { shadeMesh, type ShadeParams } from "../shapes/shade";
+import { shadeMesh, shadePieces, shadeRadius, type ShadeParams } from "../shapes/shade";
+import { clampHoleR, shadeOf } from "../lamps/common";
 import { toSTL } from "../export/stl";
 import { lampTypes } from "../lamps";
 import { defaults, type LampType, type Params } from "../lamps/types";
@@ -115,10 +116,14 @@ test("walled shade volume ≈ wall × surface (plain cylinder)", () => {
   expect(meshVolume(m.vertices, m.triangles) / exact).toBeCloseTo(1, 2);
 });
 
-test("shade STEP (exact loft) matches the preview mesh volume within 1%", async () => {
-  const [ex] = exportMeshParts("table-lamp", { ...defaults(lampTypes.find((t) => t.id === "table-lamp")!) }, defaultCtx());
-  const m = shadeMesh(shade);
-  expect((await vol(ex.step)) / meshVolume(m.vertices, m.triangles)).toBeCloseTo(1, 2);
+test("shade STEP (exact loft) matches the volume inside the shade's outer form within 1%", async () => {
+  const p = defaults(lampTypes.find((t) => t.id === "table-lamp")!);
+  const [ex] = exportMeshParts("table-lamp", p, defaultCtx());
+  const R = shadeRadius(shadeOf(p)), n = 720, dz = 0.25;
+  let v = 0;
+  for (let z = dz / 2; z < p.shadeH; z += dz) for (let i = 0; i < n; i++) v += (R((2 * Math.PI * i) / n, z) ** 2 / 2) * ((2 * Math.PI) / n) * dz;
+  expect(ex.name).toBe("shade");
+  expect((await vol(ex.step)) / v).toBeCloseTo(1, 2);
 }, 60_000);
 
 test("too-deep ribs give a readable error", () => {
@@ -233,3 +238,60 @@ test("sunk holder: insert becomes a cup and the spider drops by the recess", () 
   expect(sp0.pose!.at![2] - sp.pose!.at![2]).toBeCloseTo(30);
   expect(() => buildLamp(t.id, { ...p, baseTopD: 50 }, defaultCtx())).toThrow(/at least/);
 }, 60_000);
+
+test.each([
+  ["round", {}],
+  ["ribbed, twisted", { ribs: 30, ribDepth: 4, twist: 90, wave: 1 }],
+  ["hexagon", { sides: 6 }],
+  ["perforated", { pattern: 2, cols: 18, rows: 10, band: 8, style: 1 }],
+] as [string, Partial<ShadeParams>][])("tall %s shade splits into closed sections no taller than the printer, with closed couplers", (_n, over) => {
+  const p = { ...shade, ...over, height: 900 };
+  const pieces = shadePieces(p, { t: 1.6, holeR: 25 }, 250);
+  const secs = pieces.filter((q) => q.name.startsWith("shade")), cps = pieces.filter((q) => q.name.startsWith("coupler"));
+  expect(secs.length).toBeGreaterThanOrEqual(4);
+  expect(cps.length).toBe(secs.length - 1);
+  for (const q of pieces) {
+    expect(watertight(q.mesh.triangles, q.mesh.vertices), q.name).toBe(true);
+    expect(meshVolume(q.mesh.vertices, q.mesh.triangles), q.name).toBeGreaterThan(0);
+    const zs = q.mesh.vertices.filter((_, i) => i % 3 === 2);
+    expect(Math.min(...zs), q.name).toBeCloseTo(0, 3);
+    expect(Math.max(...zs), q.name).toBeLessThanOrEqual(250.001);
+  }
+  // sections stack back to the full height
+  const last = secs[secs.length - 1], lz = last.mesh.vertices.filter((_, i) => i % 3 === 2);
+  expect(last.z0 + Math.max(...lz)).toBeCloseTo(900, 3);
+});
+
+test("a short shade stays one part, and its floor has the hole it was asked for", () => {
+  const [only, ...rest] = shadePieces(shade, { t: 2, holeR: 21 });
+  expect(only.name).toBe("shade");
+  expect(rest).toEqual([]);
+  const v = only.mesh.vertices;
+  let rmin = Infinity;
+  for (let i = 0; i < v.length; i += 3) if (v[i + 2] <= 2.001) rmin = Math.min(rmin, Math.hypot(v[i], v[i + 1]));
+  expect(rmin).toBeCloseTo(21, 3);
+});
+
+const shaded = ["table-lamp", "floor-lamp", "hanging-lamp", "wall-sconce"];
+test.each(shaded.flatMap((id) => ["E27", "GU10"].flatMap((h) => [0, 1, 2, 3].map((mount) => ({ id, h, mount })))))(
+  "$id, $h, mount $mount builds: one connector part, closed shade with a floor hole",
+  ({ id, h, mount }) => {
+    const t = lampTypes.find((x) => x.id === id)!;
+    const holder = HOLDERS.find((x) => x.id === h)!;
+    const ctx: FitCtx = { ...defaultCtx(), holder, mount: holder.mounts[0] };
+    const p = { ...defaults(t), shadeMount: mount, shadeArms: 5, ...(h === "GU10" ? { shadeEndD: 200 } : {}) };
+    const names = buildLamp(id, p, ctx).map((q) => q.name);
+    const want = ["spider", null, "ring", "cup"][mount];
+    for (const n of ["spider", "ring", "cup"]) expect(names.includes(n), n).toBe(n === want);
+    expect(Object.keys(t.size!(p, ctx)).filter((n) => ["spider", "ring", "cup"].includes(n))).toEqual(want ? [want] : []);
+    const sh = t.meshParts!(p, ctx).find((m) => m.name === "shade")!;
+    expect(watertight(sh.mesh.triangles, sh.mesh.vertices)).toBe(true);
+    if (mount === 1) {
+      const v = sh.mesh.vertices;
+      let rmin = Infinity;
+      for (let i = 0; i < v.length; i += 3) if (v[i + 2] < 0.01) rmin = Math.min(rmin, Math.hypot(v[i], v[i + 1]));
+      expect(rmin).toBeCloseTo(clampHoleR(ctx), 3);
+    }
+  },
+  60_000,
+);
