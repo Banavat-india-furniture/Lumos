@@ -20,7 +20,7 @@ const span = (portrait: boolean) => (portrait ? innerHeight : innerWidth);
 const defaults = (portrait: boolean): Sizes => {
   const s = span(portrait);
   return portrait
-    ? { a: Math.round(s * 0.36), b: Math.round(s * 0.2), ca: false, cb: false }
+    ? { a: Math.round(s * 0.3), b: Math.round(s * 0.17), ca: false, cb: false }
     : { a: Math.round(Math.min(320, Math.max(260, s * 0.18))), b: Math.round(Math.min(300, Math.max(230, s * 0.15))), ca: false, cb: false };
 };
 
@@ -29,8 +29,9 @@ function clamp(z: Sizes, portrait: boolean): Sizes {
   // landscape: 240 px keeps option texts such as "LED module (round board)" whole at the compact 12 px type
   const s = span(portrait), minA = portrait ? 120 : 240, minB = portrait ? 110 : 210, max = s * 0.45;
   let a = Math.min(max, Math.max(minA, z.a)), b = Math.min(max, Math.max(minB, z.b));
-  const room = s * 0.65 - (z.ca ? 0 : a) - (z.cb ? 0 : b);
-  if (room < 0) { const k = (s * 0.65) / ((z.ca ? 0 : a) + (z.cb ? 0 : b)); a *= z.ca ? 1 : k; b *= z.cb ? 1 : k; } // tiny screens: shrink both, the view wins
+  const free = s * 0.65 - (portrait ? 110 : 0); // portrait: the menu, viewport and status bars share the height too
+  const room = free - (z.ca ? 0 : a) - (z.cb ? 0 : b);
+  if (room < 0) { const k = free / ((z.ca ? 0 : a) + (z.cb ? 0 : b)); a *= z.ca ? 1 : k; b *= z.cb ? 1 : k; } // tiny screens: shrink both, the view wins
   return { ...z, a: Math.round(a), b: Math.round(b) };
 }
 
