@@ -109,9 +109,9 @@ kbd { font: inherit; font-size: 0.92em; color: var(--muted); }
 .menu .has-sub:hover > .menu, .menu .has-sub:focus-within > .menu { display: block; }
 /* narrow screens: submenus open inline, below their item */
 @media (max-width: 700px) { .menu { min-width: 0; width: max-content; max-width: calc(100vw - 8px); } .menu .has-sub > .menu { position: static; margin: 0 0 0 12px; box-shadow: none; border: 0; } }
-.project { margin-left: auto; display: flex; align-items: center; gap: 5px; color: var(--muted); padding: 0 6px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project { margin-left: auto; flex: 0 1 auto; display: flex; align-items: center; gap: 5px; color: var(--muted); padding: 0 6px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .menubar > .icon-btn { min-height: 20px; height: 20px; width: 22px; min-width: 22px; }
-.type-pick { flex: 0 1 170px; min-width: 90px; margin-left: 4px; }
+.type-pick { flex: 0 0 200px; margin-left: 4px; }
 .type-pick select { height: 20px; }
 @media (max-width: 640px) { .project { display: none; } .menu-root > button { padding: 0 5px; } .type-pick { flex: 1 0 100%; margin: 0 0 3px; } .type-pick select { height: var(--ctl); } }
 @media (max-width: 420px) { .menubar > .icon-btn { display: none; } }
@@ -262,3 +262,5 @@ table.keys { border-collapse: collapse; width: 100%; }
 table.keys td { padding: 2px 4px; border-bottom: 1px solid var(--line-2); }
 table.keys td:last-child { text-align: right; white-space: nowrap; }
 table.keys kbd { margin-left: 4px; padding: 0 4px; border: 1px solid var(--line-2); border-radius: 3px; color: var(--text); }
+.tools-row { flex-wrap: wrap; }
+.tools-row select { flex: 1 1 190px; }

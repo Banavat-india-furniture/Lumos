@@ -499,7 +499,7 @@ export default function App() {
       <div className="row tools-row">
         <select aria-label="Add a lamp" value="" onChange={(e) => e.target.value && addLamp(newLamp(e.target.value, nextAt()))}>
           <option value="">+ Add lamp…</option>
-          {lampTypes.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+          {lampTypes.map((t) => <option key={t.id} value={t.id}>{t.label.replace(/ \(.*\)$/, "")}</option>)}
         </select>
         <button className="icon-btn" onClick={duplicate} title="Duplicate (Shift+D)" aria-label="Duplicate lamp"><Icon name="copy" /></button>
         <button className="icon-btn" onClick={remove} disabled={doc.lamps.length < 2} title="Delete (Del)" aria-label="Delete lamp"><Icon name="trash" /></button>
