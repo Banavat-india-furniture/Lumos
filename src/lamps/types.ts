@@ -3,7 +3,7 @@ import type { FitCtx } from "../hardware/library";
 import type { Mesh } from "../shapes/shade";
 import type { Design } from "../designer/design";
 
-export type Param = { key: string; label: string; min: number; max: number; step: number; default: number; unit?: string; options?: string[]; group?: string; /** Hide the control when it does nothing for the current values. */ show?: (p: Params) => boolean };
+export type Param = { key: string; label: string; min: number; max: number; step: number; default: number; unit?: string; options?: string[]; /** One line under the select explaining the chosen option (keeps option names short). */ hints?: string[]; group?: string; /** Hide the control when it does nothing for the current values. */ show?: (p: Params) => boolean };
 export type Params = Record<string, number>;
 export type Vec3 = [number, number, number];
 /** Where a part sits in the assembled preview. Exports always use the part's own print orientation. */

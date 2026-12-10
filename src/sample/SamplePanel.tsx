@@ -70,10 +70,14 @@ export function SamplePanel({ file, setFile, meshStep, apply, setOverlay }: Prop
   const f = fit?.params;
 
   return (
-    <details open className="sample">
-      <summary>Sample lamp</summary>
+    <section className="sample stack">
+      <h2>Sample lamp</h2>
       <small>Load a sample shade (STL, 3MF or STEP) or drop it on the 3D view. Lumos measures it and fits the shade settings.</small>
-      <input type="file" accept=".stl,.3mf,.step,.stp" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+      <label className="file-pick">
+        <input type="file" accept=".stl,.3mf,.step,.stp" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+        <span className="btn">Choose file…</span>
+        <small>{file ? file.name : "STL, 3MF or STEP"}</small>
+      </label>
       {raw && (
         <>
           <label className="dim">
@@ -111,7 +115,7 @@ export function SamplePanel({ file, setFile, meshStep, apply, setOverlay }: Prop
       )}
       {presets.length > 0 && (
         <label>
-          Saved sample presets
+          <span>Saved sample presets</span>
           <div className="row">
             <select value={Math.min(pick, presets.length - 1)} onChange={(e) => setPick(+e.target.value)}>
               {presets.map((p, i) => <option key={p.name} value={i}>{p.name}</option>)}
@@ -123,6 +127,6 @@ export function SamplePanel({ file, setFile, meshStep, apply, setOverlay }: Prop
       )}
       {msg && <small className={msg.startsWith("Error") ? "warn" : ""} role="status">{msg}</small>}
       <small>Mount holes and non-round outlines are not measured: set the holder under Hardware.</small>
-    </details>
+    </section>
   );
 }

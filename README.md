@@ -36,3 +36,10 @@ Catalogue (`src/catalogue/`): all 72 Lumonex 2026 designs (LX-01 to LX-72) are p
 - Proportions were matched by eye from the catalogue photos.
 - Every value stays editable afterwards.
 - Fit-critical diameters (mount opening, hub) never shrink below their M size.
+
+UI (`src/ui/`, `src/style.css`): the 3D view always sits in the middle.
+- **Panels.** In landscape there is a design panel on the left (Catalogue, Shape, Hardware, Import) and an output panel on the right (Export, Colours, Checks). In portrait the same panels sit above and below the view.
+- **Resizing.** Drag a panel edge, or use the arrow keys on the focused edge. Double-click the edge, or tap the active tab, to collapse a panel to its tabs. Sizes are kept per orientation, and the 3D view always keeps at least 35 %.
+- **Theme.** Dark and light themes. The default follows the device; the sun/moon button switches it.
+- **Progressive disclosure.** Advanced setting groups start collapsed. A dot marks a group that differs from its defaults. Long option names stay short, with a hint underneath.
+- **Audit.** The layout was checked with a Playwright audit at desktop, tablet and phone sizes in both orientations. It checks for clipped text (including dropdown options), overlaps, off-screen controls, and how much of the screen the view gets.

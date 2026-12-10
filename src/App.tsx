@@ -13,6 +13,10 @@ import { to3MF } from "./export/threemf";
 import { DEFAULT_DESIGN, type Design } from "./designer/design";
 import { DesignerPanel, Ghost } from "./designer/DesignerPanel";
 import { SamplePanel } from "./sample/SamplePanel";
+import { Panel, usePanelSizes } from "./ui/Shell";
+import { Icon } from "./ui/icons";
+import { ViewToolbar, WarnChip, type View } from "./ui/ViewToolbar";
+import { FILAMENTS } from "./catalogue/filaments";
 import type { Mesh } from "./shapes/shade";
 import { DIM_LABELS, HOLDERS, MOUNT_DIMS, MOUNT_LABELS, PRINTERS, type Dims, type FitCtx, type Mount } from "./hardware/library";
 
@@ -134,17 +138,42 @@ function bboxOf(v: number[]): [number[], number[]] {
   return [lo, hi];
 }
 
-// Re-frame the camera when the lamp type or mount changes, not on every slider tick (that would fight the user's orbit).
-function FitView({ fitKey, count }: { fitKey: string; count: number }) {
+// Re-frame the camera when the lamp type, mount or chosen view changes, not on every slider tick (that would fight the user's orbit).
+function FitView({ fitKey, count, view }: { fitKey: string; count: number; view: View }) {
   const bounds = useBounds();
   useEffect(() => {
     if (!count) return; // count: exact parts arrive after the instant mesh ones
-    // Always the same 3/4 view: fit() keeps the old view direction, which looks straight down on tall lamps.
+    // Fixed directions: fit() keeps the old view direction, which looks straight down on tall lamps.
     const { center: c, distance: d } = bounds.refresh().getSize();
-    const k = d / Math.hypot(1, 1, 0.8);
-    bounds.to({ position: [c.x + k, c.y - k, c.z + 0.8 * k], target: [c.x, c.y, c.z] });
-  }, [fitKey, count, bounds]);
+    const dir = view === "front" ? [0, -1, 0] : view === "top" ? [0, -0.01, 1] : [1, -1, 0.8];
+    const k = d / Math.hypot(dir[0], dir[1], dir[2]);
+    bounds.to({ position: [c.x + k * dir[0], c.y + k * dir[1], c.z + k * dir[2]], target: [c.x, c.y, c.z] });
+  }, [fitKey, count, view, bounds]);
   return null;
+}
+
+const THEME_KEY = "lumos.theme.v1";
+const COLOUR_GROUP = "Filament colours (preview)";
+const ADVANCED = /tiers|section|relief|pattern/;
+const KINDS: [string, string][] = [["default", "Preview"], ["petg", "PETG Translucent"], ["matte", "PLA Matte"], ["plus", "PLA+"], ["stone", "PLA Stone"], ["wood", "PLA Wood"], ["silk", "PLA Silk"]];
+
+/** Filament swatches grouped by material; the chosen name is always written out. */
+function ColourPicker({ label, value, set }: { label: string; value: number; set: (i: number) => void }) {
+  return (
+    <fieldset className="colours">
+      <legend>{label}: <strong>{FILAMENTS[value]?.name}</strong></legend>
+      {KINDS.map(([k, name]) => (
+        <div key={k} className="swatch-group">
+          <small>{name}</small>
+          <div className="swatches">
+            {FILAMENTS.map((f, i) => f.kind === k && (
+              <button key={f.name} className="swatch" style={{ background: f.hex }} aria-pressed={i === value} title={f.name} aria-label={f.name} onClick={() => set(i)} />
+            ))}
+          </div>
+        </div>
+      ))}
+    </fieldset>
+  );
 }
 
 const size = (p: Shown) => p.bbox[1].map((v, i) => ((v - p.bbox[0][i]) * p.scale[i]).toFixed(1)).join(" × ");
@@ -268,61 +297,81 @@ export default function App() {
       save(zipSync(files), `${base}.zip`);
     });
 
-  return (
-    <div className="app">
-      <aside className="panel">
-        <h1>Lumos</h1>
+  const shell = usePanelSizes();
+  const [tabA, setTabA] = useState("shape");
+  const [tabB, setTabB] = useState("export");
+  const [view, setView] = useState<View>("iso");
+  const [grid, setGrid] = useState(true);
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
+  const [theme, setTheme] = useState<"dark" | "light">(() => (localStorage.getItem(THEME_KEY) as "dark" | "light" | null) ?? (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"));
+  useEffect(() => { document.documentElement.dataset.theme = theme; try { localStorage.setItem(THEME_KEY, theme); } catch { /* storage off */ } }, [theme]);
+  const shown = type.params.filter((p) => (!p.show || p.show(params)) && p.group !== COLOUR_GROUP);
+  const hasColours = type.params.some((p) => p.key === "shadeColour");
+  const nominal = MOUNT_DIMS[hw.mount].filter((k) => ctx.holder.dims[k] === holder.dims[k]).length;
+  const changeType = (id: string) => { setTypeId(id); setParams(defaults(lampById(id))); };
+
+  const param = (p: Param) => (
+    <div key={p.key} className="param">
+      {p.options ? (
         <label>
-          Lamp type
-          <select value={typeId} onChange={(e) => { setTypeId(e.target.value); setParams(defaults(lampById(e.target.value))); }}>
-            {lampTypes.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+          <span>{p.label}</span>
+          <select value={params[p.key] ?? p.default} onChange={(e) => setParams({ ...params, [p.key]: +e.target.value })}>
+            {p.options.map((o, v) => <option key={o} value={v}>{o}</option>)}
           </select>
+          {p.hints && <small className="muted">{p.hints[params[p.key] ?? p.default]}</small>}
         </label>
-        <CataloguePanel apply={(t, p) => { setTypeId(t); setParams(p); setRefit((n) => n + 1); }} />
-        {isDesigner && <DesignerPanel design={design} setDesign={setDesign} selected={selected} setSelected={setSelected} onReset={() => { setDesign(DEFAULT_DESIGN); setSelected(null); }} />}
-        {groupsOf(type.params.filter((p) => !p.show || p.show(params))).map(([g, ps]) => (
-          <details key={g} className="group" open={!/tiers|section|relief|pattern/.test(g)}>
-          {g && <summary><h2>{g}</h2></summary>}
-          {ps.map((p) => (
-          <div key={p.key} className="param">
-          {p.options ? (
-            <label>
-              {p.label}
-              <select value={params[p.key] ?? p.default} onChange={(e) => setParams({ ...params, [p.key]: +e.target.value })}>
-                {p.options.map((o, v) => <option key={o} value={v}>{o}</option>)}
-              </select>
-            </label>
-          ) : (
-          <label>
-            {p.label}{p.unit ? ` (${p.unit})` : ""}
-            <div className="row">
-              <input type="range" min={p.min} max={p.max} step={p.step} value={params[p.key] ?? p.default}
-                onChange={(e) => setParams({ ...params, [p.key]: +e.target.value })} />
-              <input type="number" min={p.min} max={p.max} step={p.step} value={params[p.key] ?? p.default}
-                onChange={(e) => setParams({ ...params, [p.key]: Math.min(p.max, Math.max(p.min, +e.target.value)) })} />
-            </div>
-          </label>
-          )}
+      ) : (
+        <label>
+          <span>{p.label}{p.unit ? ` (${p.unit})` : ""}</span>
+          <div className="row">
+            <input type="range" min={p.min} max={p.max} step={p.step} value={params[p.key] ?? p.default} aria-label={p.label}
+              onChange={(e) => setParams({ ...params, [p.key]: +e.target.value })} />
+            <input type="number" min={p.min} max={p.max} step={p.step} value={params[p.key] ?? p.default} aria-label={`${p.label} value`}
+              onChange={(e) => setParams({ ...params, [p.key]: Math.min(p.max, Math.max(p.min, +e.target.value)) })} />
           </div>
-          ))}
+        </label>
+      )}
+    </div>
+  );
+
+  const shapeTab = (
+    <>
+      {isDesigner && <DesignerPanel design={design} setDesign={setDesign} selected={selected} setSelected={setSelected} onReset={() => { setDesign(DEFAULT_DESIGN); setSelected(null); }} />}
+      {groupsOf(shown).map(([g, ps]) => {
+        if (!g) return <div key="_" className="stack">{ps.map(param)}</div>;
+        const open = openGroups[g] ?? !ADVANCED.test(g);
+        const changed = ps.some((p) => (params[p.key] ?? p.default) !== p.default);
+        return (
+          <details key={g} className="group" open={open} onToggle={(e) => { const o = (e.currentTarget as HTMLDetailsElement).open; if (o !== open) setOpenGroups({ ...openGroups, [g]: o }); }}>
+            <summary>
+              <span className="g-title">{g}</span>
+              {changed && <span className="dot" title="Changed from the default" aria-label="changed" />}
+              <small>{ps.length} {ps.length === 1 ? "setting" : "settings"}</small>
+            </summary>
+            <div className="stack">{ps.map(param)}</div>
           </details>
-        ))}
-        <SamplePanel file={sampleFile} setFile={setSampleFile} meshStep={meshStep} apply={applySample} setOverlay={setOverlay} />
-        <h2>Hardware</h2>
-        <label>
-          Lamp holder
-          <select value={hw.holderId} onChange={(e) => { const h = HOLDERS.find((x) => x.id === e.target.value)!; setHw({ ...hw, holderId: h.id, mount: h.mounts.includes(hw.mount) ? hw.mount : h.mounts[0] }); }}>
-            {HOLDERS.map((h) => <option key={h.id} value={h.id}>{h.label}</option>)}
-          </select>
-        </label>
-        <label>
-          Mounting
-          <select value={hw.mount} onChange={(e) => setHw({ ...hw, mount: e.target.value as Mount })}>
-            {holder.mounts.map((m) => <option key={m} value={m}>{MOUNT_LABELS[m]}</option>)}
-          </select>
-        </label>
-        <details open>
-          <summary>Measured sizes (mm)</summary>
+        );
+      })}
+    </>
+  );
+
+  const hardwareTab = (
+    <>
+      <label>
+        <span>Lamp holder</span>
+        <select value={hw.holderId} onChange={(e) => { const h = HOLDERS.find((x) => x.id === e.target.value)!; setHw({ ...hw, holderId: h.id, mount: h.mounts.includes(hw.mount) ? hw.mount : h.mounts[0] }); }}>
+          {HOLDERS.map((h) => <option key={h.id} value={h.id}>{h.label}</option>)}
+        </select>
+      </label>
+      <label>
+        <span>Mounting</span>
+        <select value={hw.mount} onChange={(e) => setHw({ ...hw, mount: e.target.value as Mount })}>
+          {holder.mounts.map((m) => <option key={m} value={m}>{MOUNT_LABELS[m]}</option>)}
+        </select>
+      </label>
+      <details className="group">
+        <summary><span className="g-title">Measured sizes (mm)</span>{nominal > 0 && <small className="note">{nominal} nominal · measure yours</small>}</summary>
+        <div className="stack">
           {MOUNT_DIMS[hw.mount].map((k) => (
             <label key={k} className="dim">
               <span>{DIM_LABELS[k]} {ctx.holder.dims[k] === holder.dims[k] && <em>nominal, measure yours</em>}</span>
@@ -331,51 +380,109 @@ export default function App() {
             </label>
           ))}
           <button onClick={() => setHw({ ...hw, overrides: { ...hw.overrides, [holder.id]: {} } })}>Reset to standard</button>
-        </details>
-        <h2>Printer</h2>
-        <label>
-          Printer type
-          <select value={hw.printerId} onChange={(e) => setHw({ ...hw, printerId: e.target.value, holeComp: PRINTERS.find((p) => p.id === e.target.value)!.holeComp })}>
-            {PRINTERS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
-          </select>
-        </label>
-        <label className="dim">
-          <span>Hole compensation (added to every hole Ø, mm)</span>
-          <input type="number" min={0} max={2} step={0.05} value={hw.holeComp} onChange={(e) => setHw({ ...hw, holeComp: Math.min(2, Math.max(0, +e.target.value)) })} />
-        </label>
-      </aside>
-      <main className="view" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) setSampleFile(f); }}>
+        </div>
+      </details>
+      <details className="group">
+        <summary><span className="g-title">Printer</span><small>{PRINTERS.find((p) => p.id === hw.printerId)!.label}</small></summary>
+        <div className="stack">
+          <label>
+            <span>Printer type</span>
+            <select value={hw.printerId} onChange={(e) => setHw({ ...hw, printerId: e.target.value, holeComp: PRINTERS.find((p) => p.id === e.target.value)!.holeComp })}>
+              {PRINTERS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+            </select>
+          </label>
+          <label className="dim">
+            <span>Hole compensation (added to every hole Ø, mm)</span>
+            <input type="number" min={0} max={2} step={0.05} value={hw.holeComp} onChange={(e) => setHw({ ...hw, holeComp: Math.min(2, Math.max(0, +e.target.value)) })} />
+          </label>
+        </div>
+      </details>
+    </>
+  );
+
+  const exportTab = (
+    <>
+      {parts.length === 0 && <p className="muted">{error ? "Fix the error to export." : "Building parts…"}</p>}
+      {parts.map((p) => (
+        <div key={p.name} className="part">
+          <div className="part-head"><strong>{p.name}</strong><small>{size(p)} mm</small></div>
+          {p.name === "shade" && params.pattern > 0 && <small className="muted">STEP is the outer form without holes; print from STL/3MF.</small>}
+          <div className="formats" role="group" aria-label={`Download ${p.name}`}>
+            {(["step", "stl", "3mf"] as const).map((f) => <button key={f} onClick={() => savePart(p.name, f)}>{f.toUpperCase()}</button>)}
+          </div>
+        </div>
+      ))}
+      {parts.length > 0 && <button className="primary wide" onClick={zipAll}><Icon name="zip" size={18} /> Download all (.zip)</button>}
+    </>
+  );
+
+  const coloursTab = hasColours ? (
+    <>
+      <ColourPicker label="Shade" value={params.shadeColour ?? 0} set={(i) => setParams({ ...params, shadeColour: i })} />
+      <ColourPicker label="Base & other parts" value={params.baseColour ?? 0} set={(i) => setParams({ ...params, baseColour: i })} />
+      <small className="muted">Preview only: printed colour varies by batch and light.</small>
+    </>
+  ) : <p className="muted">Colours apply to lamps with a shade.</p>;
+
+  const checksTab = (
+    <>
+      {warnings.length ? <ul className="checks">{warnings.map((w) => <li key={w}><Icon name="warn" size={18} /><span>{w}</span></li>)}</ul>
+        : <p className="ok"><Icon name="checks" size={18} /> No fit or clearance issues found.</p>}
+      {nominal > 0 && <p className="muted">{nominal} holder size{nominal > 1 ? "s are" : " is"} still nominal. Measure your part with calipers under Hardware → Measured sizes.</p>}
+    </>
+  );
+
+  const header = (
+    <header className="brand">
+      <span className="logo" aria-hidden="true"><Icon name="logo" /></span>
+      <h1>Lumos</h1>
+      <label className="type-pick">
+        <span className="sr">Lamp type</span>
+        <select value={typeId} onChange={(e) => changeType(e.target.value)} title="Lamp type">
+          {lampTypes.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+        </select>
+      </label>
+      <button className="icon-btn" onClick={() => setTheme(theme === "dark" ? "light" : "dark")} title={`Switch to ${theme === "dark" ? "light" : "dark"} theme`} aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}>
+        <Icon name={theme === "dark" ? "sun" : "moon"} />
+      </button>
+    </header>
+  );
+
+  const { sizes, portrait } = shell;
+  const gridColours = theme === "dark" ? ["#4a505a", "#2c3038"] : ["#b9b2a6", "#ddd7cc"];
+  return (
+    <div className="app" style={{ ["--a" as string]: sizes.ca ? "auto" : `${sizes.a}px`, ["--b" as string]: sizes.cb ? "auto" : `${sizes.b}px` }}>
+      <Panel side="a" portrait={portrait} header={header} active={tabA} setActive={setTabA} size={sizes.a} collapsed={sizes.ca}
+        resize={(a) => shell.set({ a })} toggle={() => shell.set({ ca: !sizes.ca })}
+        tabs={[{ id: "catalogue", label: "Catalogue", icon: "catalogue" }, { id: "shape", label: isDesigner ? "Designer" : "Shape", icon: "shape" }, { id: "hardware", label: "Hardware", icon: "hardware" }, { id: "import", label: "Import", icon: "import" }]}>
+        {tabA === "catalogue" && <CataloguePanel apply={(t, p) => { setTypeId(t); setParams(p); setRefit((n) => n + 1); }} />}
+        {tabA === "shape" && shapeTab}
+        {tabA === "hardware" && hardwareTab}
+        {tabA === "import" && <SamplePanel file={sampleFile} setFile={setSampleFile} meshStep={meshStep} apply={applySample} setOverlay={setOverlay} />}
+      </Panel>
+      <main className="view" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) { setSampleFile(f); setTabA("import"); } }}>
         {hasWebGL ? (
-        <Canvas camera={{ position: [250, -250, 220], up: [0, 0, 1], far: 5000 }}>
+        <Canvas camera={{ position: [250, -250, 220], up: [0, 0, 1], far: 5000 }} gl={{ alpha: true }}>
           <ambientLight intensity={0.5} />
           <directionalLight position={[200, -300, 400]} intensity={1.5} />
-          <gridHelper args={[400, 40]} rotation={[Math.PI / 2, 0, 0]} />
-          <Bounds margin={1.4} maxDuration={0.3}>{parts.map((p) => <PartMesh key={p.name} part={p} colour={(p.name === "shade" ? params.shadeColour : params.baseColour) ?? 0} />)}<FitView fitKey={`${typeId}|${hw.holderId}|${hw.mount}|${refit}`} count={parts.length} /></Bounds>
+          {grid && <gridHelper key={theme} args={[400, 40, gridColours[0], gridColours[1]]} rotation={[Math.PI / 2, 0, 0]} />}
+          <Bounds margin={1.4} maxDuration={0.3}>{parts.map((p) => <PartMesh key={p.name} part={p} colour={(p.name === "shade" ? params.shadeColour : params.baseColour) ?? 0} />)}<FitView fitKey={`${typeId}|${hw.holderId}|${hw.mount}|${refit}`} count={parts.length} view={view} /></Bounds>
           {isDesigner && design.find((f) => f.id === selected) && <Ghost f={design.find((f) => f.id === selected)!} ctx={ctx} />}
           {overlay && <SampleGhost mesh={overlay} pose={meshParts.parts.find((p) => p.name === "shade")?.pose ?? {}} />}
           <OrbitControls makeDefault />
         </Canvas>
-        ) : <div className="status" style={{ top: 52 }}>3D preview needs WebGL, which this browser has off. Parameters and exports still work.</div>}
-        {hasWebGL && <button className="fit" onClick={() => setRefit(refit + 1)}>Fit view</button>}
-        {warnings.length > 0 && <div className="warn" role="note">{warnings.map((w) => <div key={w}>⚠ {w}</div>)}</div>}
-        {(error || status) && <div className="status" role="status">{error ? `Error: ${error.replace(/^Error: /, "")}` : status}</div>}
+        ) : <div className="chip status nogl">3D preview needs WebGL, which this browser has off. Parameters and exports still work.</div>}
+        {(error || status) && <div className="chip status" role="status">{error ? `Error: ${error.replace(/^Error: /, "")}` : status}</div>}
+        <WarnChip warnings={warnings} />
+        {hasWebGL && <ViewToolbar view={view} setView={(v) => { setView(v); setRefit(refit + 1); }} refit={() => setRefit(refit + 1)} grid={grid} setGrid={setGrid} canExport={parts.length > 0} exportAll={zipAll} />}
       </main>
-      <aside className="panel">
-        <h2>Parts</h2>
-        {parts.map((p) => (
-          <div key={p.name} className="part">
-            <strong>{p.name}</strong>
-            <small>{size(p)} mm</small>
-            {p.name === "shade" && params.pattern > 0 && <small>STEP is the outer form without holes; print from STL/3MF.</small>}
-            <div className="row">
-              <button onClick={() => savePart(p.name, "step")}>STEP</button>
-              <button onClick={() => savePart(p.name, "stl")}>STL</button>
-              <button onClick={() => savePart(p.name, "3mf")}>3MF</button>
-            </div>
-          </div>
-        ))}
-        {parts.length > 0 && <button onClick={zipAll}>Download all (.zip)</button>}
-      </aside>
+      <Panel side="b" portrait={portrait} active={tabB} setActive={setTabB} size={sizes.b} collapsed={sizes.cb}
+        resize={(b) => shell.set({ b })} toggle={() => shell.set({ cb: !sizes.cb })}
+        tabs={[{ id: "export", label: "Export", icon: "export" }, { id: "colours", label: "Colours", icon: "colours" }, { id: "checks", label: "Checks", icon: "checks", badge: warnings.length }]}>
+        {tabB === "export" && exportTab}
+        {tabB === "colours" && coloursTab}
+        {tabB === "checks" && checksTab}
+      </Panel>
     </div>
   );
 }

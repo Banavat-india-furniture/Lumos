@@ -15,10 +15,10 @@ export function CataloguePanel({ apply }: { apply: (typeId: string, params: Para
     apply(typeId, params);
   };
   return (
-    <details className="group catalogue" open>
-      <summary><h2>Lumonex catalogue</h2></summary>
+    <section className="catalogue stack">
+      <h2>Lumonex catalogue</h2>
       <label>
-        Design
+        <span>Design</span>
         <select value={code} onChange={(e) => load(e.target.value, size)}>
           {FAMILIES.map((f) => (
             <optgroup key={f} label={f}>
@@ -27,15 +27,18 @@ export function CataloguePanel({ apply }: { apply: (typeId: string, params: Para
           ))}
         </select>
       </label>
-      <div className="sizes" role="group" aria-label="Size">
+      <div className="sizes" role="group" aria-label="Size (height in mm)">
         {SIZES.map((s) => (
           <button key={s} disabled={!d.heights[s]} aria-pressed={s === size} onClick={() => load(code, s)}>
             {s}{d.heights[s] ? ` ${d.heights[s]}` : ""}
           </button>
         ))}
       </div>
-      <small>{d.kind} · {d.colours.join(" / ")}. Proportions are matched to the catalogue photo; measure and adjust with the sliders below.</small>
-      <button onClick={() => load(code, size)}>Load {d.name} ({size})</button>
-    </details>
+      <button className="primary wide" onClick={() => load(code, size)}>Load {d.name} ({size})</button>
+      <details className="group">
+        <summary><span className="g-title">Details</span><small>{d.kind}</small></summary>
+        <small className="muted">{d.kind} · {d.colours.join(" / ")}. Proportions are matched to the catalogue photo; measure yours and adjust under Shape.</small>
+      </details>
+    </section>
   );
 }

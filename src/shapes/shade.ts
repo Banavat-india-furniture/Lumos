@@ -47,7 +47,7 @@ export const perforated = (p: ShadeParams) => (p.pattern ?? 0) > 0;
 
 export type Mesh = { vertices: number[]; triangles: number[] };
 
-export const shadeOptions = ["Vase mode (spiral print)", "Walled"];
+export const shadeOptions = ["Vase mode (spiral)", "Walled"];
 
 const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
 const frac = (x: number) => x - Math.floor(x);
