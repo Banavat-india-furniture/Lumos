@@ -165,7 +165,7 @@ details.group > summary:hover { background: var(--hover); }
 details.group > summary small { color: var(--muted); margin-left: auto; font-weight: 400; }
 details.group > summary .note { color: var(--accent); }
 details.group > .stack, details.group > small { padding: 2px 6px 6px; }
-.g-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.g-title { overflow-wrap: anywhere; min-width: 0; line-height: 1.15; padding: 3px 0; }
 .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex: none; }
 
 /* ---------- Scene (outliner) ---------- */
@@ -221,7 +221,7 @@ table.sample-fit td:first-child { color: var(--muted); white-space: nowrap; }
 /* ---------- 3D view ---------- */
 .view { grid-area: view; position: relative; min-width: 0; min-height: 0; display: grid; grid-template-rows: var(--bar) minmax(0, 1fr); background: var(--view); }
 .vbar { display: flex; align-items: center; gap: 6px; padding: 0 4px; background: color-mix(in srgb, var(--head) 88%, transparent); overflow-x: auto; scrollbar-width: none; min-width: 0; z-index: 4; }
-.vbar select { width: auto; height: 20px; flex: none; }
+.vbar select { width: auto; min-width: 88px; height: 20px; flex: none; }
 .vbar .seg { display: flex; gap: 1px; flex: none; }
 .vbar .icon-btn { height: 20px; min-height: 20px; width: 24px; min-width: 24px; border-radius: 3px; }
 .vbar .seg .icon-btn { border-radius: 0; } .vbar .seg .icon-btn:first-child { border-radius: 3px 0 0 3px; } .vbar .seg .icon-btn:last-child { border-radius: 0 3px 3px 0; }
