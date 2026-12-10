@@ -1,47 +1,26 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Canvas } from "@react-three/fiber";
-import { Bounds, OrbitControls, useBounds } from "@react-three/drei";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BufferAttribute, BufferGeometry } from "three";
 import { zipSync } from "fflate";
 import { lampById, lampTypes } from "./lamps";
-import { defaults, type Param, type Params } from "./lamps/types";
-import { look } from "./catalogue/filaments";
+import { defaults, type Param, type Params, type Pose, type Vec3 } from "./lamps/types";
+import { FILAMENTS } from "./catalogue/filaments";
 import { CataloguePanel } from "./catalogue/CataloguePanel";
 import type { ExportPart, PreviewPart } from "./cad/build";
-import type { Pose, Vec3 } from "./lamps/types";
 import { to3MF } from "./export/threemf";
 import { DEFAULT_DESIGN, type Design } from "./designer/design";
 import { DesignerPanel, Ghost } from "./designer/DesignerPanel";
 import { SamplePanel } from "./sample/SamplePanel";
 import { Panel, usePanelSizes } from "./ui/Shell";
-import { Icon } from "./ui/icons";
-import { ViewToolbar, WarnChip, type View } from "./ui/ViewToolbar";
-import { FILAMENTS } from "./catalogue/filaments";
+import { Icon, type IconName } from "./ui/icons";
+import { MenuBar, type Menu } from "./ui/MenuBar";
+import { Dialog } from "./ui/Dialog";
+import { CAMERA_DEFAULT, TRANSLUCENT, Viewport, type CameraSettings, type Sel, type Shading, type Shown, type Tool, type View } from "./scene/Viewport";
+import { autosave, loadProject, loadSaved, MAX_PROJECT_BYTES, newDoc, newId, newLamp, saveProject, useHistory, validHw, type Doc, type HwState, type Lamp } from "./scene/doc";
 import type { Mesh } from "./shapes/shade";
 import { DIM_LABELS, HOLDERS, MOUNT_DIMS, MOUNT_LABELS, PRINTERS, type Dims, type FitCtx, type Mount } from "./hardware/library";
 
-type HwState = { holderId: string; mount: Mount; printerId: string; holeComp: number; overrides: Record<string, Partial<Dims>> };
 const HW_KEY = "lumos.hw.v1";
-const hwDefault: HwState = { holderId: HOLDERS[0].id, mount: HOLDERS[0].mounts[0], printerId: PRINTERS[0].id, holeComp: PRINTERS[0].holeComp, overrides: {} };
-function loadHw(): HwState {
-  try {
-    const s = { ...hwDefault, ...JSON.parse(localStorage.getItem(HW_KEY) ?? "{}") };
-    const h = HOLDERS.find((x) => x.id === s.holderId);
-    return h && h.mounts.includes(s.mount) && PRINTERS.some((p) => p.id === s.printerId) ? s : hwDefault;
-  } catch {
-    return hwDefault;
-  }
-}
-
-const DESIGN_KEY = "lumos.design.v1";
-function loadDesign(): Design {
-  try {
-    const d = JSON.parse(localStorage.getItem(DESIGN_KEY) ?? "null");
-    return Array.isArray(d) ? d : DEFAULT_DESIGN;
-  } catch {
-    return DEFAULT_DESIGN;
-  }
-}
+const loadHw = (): HwState => { try { return validHw(JSON.parse(localStorage.getItem(HW_KEY) ?? "{}")); } catch { return validHw({}); } };
 
 const hasWebGL = !!document.createElement("canvas").getContext("webgl2");
 const worker = new Worker(new URL("./cad/worker.ts", import.meta.url), { type: "module" });
@@ -81,29 +60,6 @@ async function download(data: Blob | Uint8Array, name: string) {
   URL.revokeObjectURL(a.href);
 }
 
-type Shown = PreviewPart & { scale: Vec3 };
-
-function PartMesh({ part, colour }: { part: Shown; colour: number }) {
-  const m = look(colour);
-  const geo = useMemo(() => {
-    const g = new BufferGeometry();
-    g.setAttribute("position", new BufferAttribute(new Float32Array(part.vertices), 3));
-    g.setIndex(part.triangles);
-    if (part.normals) g.setAttribute("normal", new BufferAttribute(new Float32Array(part.normals), 3));
-    else g.computeVertexNormals();
-    return g;
-  }, [part.vertices, part.triangles, part.normals]);
-  useEffect(() => () => geo.dispose(), [geo]);
-  const pose: Pose = part.pose ?? {};
-  return (
-    <group position={pose.at ?? [0, 0, 0]} rotation={(pose.rot ? pose.rot.map((d) => (d * Math.PI) / 180) : [pose.flip ? Math.PI : 0, 0, 0]) as Vec3}>
-      <mesh geometry={geo} scale={part.scale}>
-        <meshStandardMaterial key={m.transparent ? "t" : "o"} {...m} depthWrite={!m.transparent} side={2} />
-      </mesh>
-    </group>
-  );
-}
-
 // STEP samples mesh in their own worker: complex curved STEPs can take minutes, and must not block lamp previews.
 const STEP_TIMEOUT = 90_000;
 const meshStep = (file: File) =>
@@ -127,7 +83,7 @@ function SampleGhost({ mesh, pose }: { mesh: Mesh; pose: Pose }) {
   useEffect(() => () => geo.dispose(), [geo]);
   return (
     <group position={pose.at ?? [0, 0, 0]} rotation={[pose.flip ? Math.PI : 0, 0, 0]}>
-      <mesh geometry={geo}><meshBasicMaterial color="#3070d0" transparent opacity={0.3} depthWrite={false} side={2} /></mesh>
+      <mesh geometry={geo} raycast={() => null}><meshBasicMaterial color="#3070d0" transparent opacity={0.3} depthWrite={false} side={2} /></mesh>
     </group>
   );
 }
@@ -137,46 +93,48 @@ function bboxOf(v: number[]): [number[], number[]] {
   for (let i = 0; i < v.length; i++) { const a = i % 3; if (v[i] < lo[a]) lo[a] = v[i]; if (v[i] > hi[a]) hi[a] = v[i]; }
   return [lo, hi];
 }
-
-// Re-frame the camera when the lamp type, mount or chosen view changes, not on every slider tick (that would fight the user's orbit).
-function FitView({ fitKey, count, view }: { fitKey: string; count: number; view: View }) {
-  const bounds = useBounds();
-  useEffect(() => {
-    if (!count) return; // count: exact parts arrive after the instant mesh ones
-    // Fixed directions: fit() keeps the old view direction, which looks straight down on tall lamps.
-    const { center: c, distance: d } = bounds.refresh().getSize();
-    const dir = view === "front" ? [0, -1, 0] : view === "top" ? [0, -0.01, 1] : [1, -1, 0.8];
-    const k = d / Math.hypot(dir[0], dir[1], dir[2]);
-    bounds.to({ position: [c.x + k * dir[0], c.y + k * dir[1], c.z + k * dir[2]], target: [c.x, c.y, c.z] });
-  }, [fitKey, count, view, bounds]);
-  return null;
+/** Decorative parts of a lamp as plain meshes (instant; also what an inactive lamp from a file shows until it is built). */
+function meshPartsOf(typeId: string, params: Params, ctx: FitCtx): Shown[] {
+  return (lampById(typeId).meshParts?.(params, ctx) ?? []).map((m) => ({ name: m.name, pose: m.pose, vertices: m.mesh.vertices, triangles: m.mesh.triangles, bbox: bboxOf(m.mesh.vertices), scale: [1, 1, 1] as Vec3 }));
 }
 
 const THEME_KEY = "lumos.theme.v1";
+const VIEW_KEY = "lumos.view.v1";
+type ViewPrefs = { cam: CameraSettings; shadeOpacity: number };
+const loadPrefs = (): ViewPrefs => {
+  try {
+    const v = JSON.parse(localStorage.getItem(VIEW_KEY) ?? "{}");
+    return { cam: { ...CAMERA_DEFAULT, ...v.cam }, shadeOpacity: typeof v.shadeOpacity === "number" ? v.shadeOpacity : 0.5 };
+  } catch { return { cam: CAMERA_DEFAULT, shadeOpacity: 0.5 }; }
+};
 const COLOUR_GROUP = "Filament colours (preview)";
-const ADVANCED = /tiers|section|relief|pattern/;
 const KINDS: [string, string][] = [["default", "Preview"], ["petg", "PETG Translucent"], ["matte", "PLA Matte"], ["plus", "PLA+"], ["stone", "PLA Stone"], ["wood", "PLA Wood"], ["silk", "PLA Silk"]];
+const VIEWS: [View, string, string][] = [["iso", "3/4 view", "0"], ["front", "Front", "1"], ["side", "Side", "3"], ["top", "Top", "7"]];
+const SHADINGS: [Shading, string][] = [["solid", "Solid"], ["xray", "X-ray"], ["wire", "Wireframe"]];
+const TOOLS: [Tool, string, IconName, string][] = [["select", "Select", "select", "Q"], ["move", "Move", "move", "G"], ["rotate", "Rotate", "rotate", "R"], ["measure", "Measure", "measure", "M"]];
+const LAYER = 0.2; // shortcut: printers carry no layer height yet; 0.2 mm is the common FDM default
 
-/** Filament swatches grouped by material; the chosen name is always written out. */
-function ColourPicker({ label, value, set }: { label: string; value: number; set: (i: number) => void }) {
+/** Filament dropdown grouped by material, with a colour chip. */
+function ColourSelect({ label, value, set }: { label: string; value: number; set: (i: number) => void }) {
   return (
-    <fieldset className="colours">
-      <legend>{label}: <strong>{FILAMENTS[value]?.name}</strong></legend>
-      {KINDS.map(([k, name]) => (
-        <div key={k} className="swatch-group">
-          <small>{name}</small>
-          <div className="swatches">
-            {FILAMENTS.map((f, i) => f.kind === k && (
-              <button key={f.name} className="swatch" style={{ background: f.hex }} aria-pressed={i === value} title={f.name} aria-label={f.name} onClick={() => set(i)} />
-            ))}
-          </div>
-        </div>
-      ))}
-    </fieldset>
+    <label className="field">
+      <span>{label}</span>
+      <div className="row">
+        <span className="chip-swatch" style={{ background: FILAMENTS[value]?.hex }} aria-hidden="true" />
+        <select value={value} onChange={(e) => set(+e.target.value)}>
+          {KINDS.map(([k, name]) => (
+            <optgroup key={k} label={name}>
+              {FILAMENTS.map((f, i) => f.kind === k && <option key={f.name} value={i}>{f.name.replace(/^.* · /, "")}</option>)}
+            </optgroup>
+          ))}
+        </select>
+      </div>
+    </label>
   );
 }
 
-const size = (p: Shown) => p.bbox[1].map((v, i) => ((v - p.bbox[0][i]) * p.scale[i]).toFixed(1)).join(" × ");
+const size = (p: Shown) => p.bbox[1].map((v, i) => ((v - p.bbox[0][i]) * p.scale[i]).toFixed(0)).join(" × ");
+const slug = (s: string) => s.trim().toLowerCase().replace(/[^\w]+/g, "-").replace(/^-|-$/g, "") || "lamp";
 
 /** Consecutive params with the same group, in order. */
 function groupsOf(ps: Param[]): [string, Param[]][] {
@@ -184,17 +142,35 @@ function groupsOf(ps: Param[]): [string, Param[]][] {
   for (const p of ps) { const g = p.group ?? ""; if (out.length && out[out.length - 1][0] === g) out[out.length - 1][1].push(p); else out.push([g, [p]]); }
   return out;
 }
+const groupIcon = (g: string): IconName =>
+  /pattern/i.test(g) ? "pattern" : /relief/i.test(g) ? "relief" : /tiers/i.test(g) ? "tiers" : /section/i.test(g) ? "section" : /leg/i.test(g) ? "legs"
+    : /base|foot|stem|pole/i.test(g) ? "base" : /shade|form|column|body/i.test(g) ? "form" : /wall|plate|canopy|cord|mount/i.test(g) ? "hardware" : "settings";
 
 export default function App() {
-  const [typeId, setTypeId] = useState(lampTypes[0].id);
+  const hist = useHistory<Doc>(loadSaved);
+  const doc = hist.now;
+  const act = doc.lamps.find((l) => l.id === doc.active) ?? doc.lamps[0];
+  const { typeId, params } = act;
   const type = lampById(typeId);
-  const [params, setParams] = useState<Params>(() => defaults(type));
-  const [exact, setExact] = useState<{ job: Job; parts: PreviewPart[] } | null>(null);
+  const design = act.design ?? DEFAULT_DESIGN;
+  const isDesigner = typeId === "designer";
+  useEffect(() => autosave(doc), [doc]);
+
+  const setDoc = (f: (d: Doc) => Doc, step = true) => hist.set(f, !step);
+  const updateActive = (f: (l: Lamp) => Lamp, step = false) =>
+    hist.set((d) => ({ ...d, lamps: d.lamps.map((l) => (l.id === d.active ? f(l) : l)) }), step);
+  const setParams = (p: Params, step = false) => updateActive((l) => ({ ...l, params: p }), step);
+  const setDesign = (d: Design) => updateActive((l) => ({ ...l, design: d }), true);
+  const changeType = (id: string) => updateActive((l) => ({ ...l, typeId: id, params: defaults(lampById(id)), design: id === "designer" ? DEFAULT_DESIGN : undefined, name: lampById(id).label }), true);
+  const activate = (id: string) => { if (id !== doc.active) setDoc((d) => ({ ...d, active: id })); };
+
+  const [exact, setExact] = useState<{ job: Job; lamp: string; parts: PreviewPart[] } | null>(null);
   const [status, setStatus] = useState("Loading CAD kernel…");
+  const [note, setNote] = useState("");
+  useEffect(() => { if (!note) return; const t = setTimeout(() => setNote(""), 6000); return () => clearTimeout(t); }, [note]);
   const busy = useRef(false);
-  const pending = useRef<Job | null>(null);
+  const pending = useRef<{ job: Job; lamp: string } | null>(null);
   const [hw, setHw] = useState<HwState>(loadHw);
-  const [design, setDesign] = useState<Design>(loadDesign);
   const [selected, setSelected] = useState<number | null>(null);
   const [refit, setRefit] = useState(0);
   const [sampleFile, setSampleFile] = useState<File | null>(null);
@@ -210,12 +186,9 @@ export default function App() {
       next[k] = Math.min(p.max, Math.max(p.min, r));
       if (next[k] !== r) clamped.push(`${p.label} ${r} → ${next[k]}`);
     }
-    setTypeId(t.id);
-    setParams(next);
+    updateActive((l) => ({ ...l, typeId: t.id, params: next, design: undefined }), true);
     return clamped;
   };
-  useEffect(() => { try { localStorage.setItem(DESIGN_KEY, JSON.stringify(design)); } catch { /* storage off */ } }, [design]);
-  const isDesigner = typeId === "designer";
   useEffect(() => { try { localStorage.setItem(HW_KEY, JSON.stringify(hw)); } catch { /* storage off: settings last this visit only */ } }, [hw]);
   const holder = HOLDERS.find((h) => h.id === hw.holderId)!;
   const ctx = useMemo<FitCtx>(() => ({
@@ -227,36 +200,33 @@ export default function App() {
     setHw({ ...hw, overrides: { ...hw.overrides, [holder.id]: { ...hw.overrides[holder.id], [k]: v } } });
 
   // At most one preview build in flight; while it runs only the newest slider value is kept, so nothing queues up.
-  const runPreview = (job: Job) => {
-    if (busy.current) { pending.current = job; return; }
+  const runPreview = (job: Job, lamp: string) => {
+    if (busy.current) { pending.current = { job, lamp }; return; }
     busy.current = true;
     call<PreviewPart[]>("preview", job)
-      .then((p) => { setExact({ job, parts: p }); setStatus(""); }) // show every finished step: it is newer than what is on screen
+      .then((p) => { setExact({ job, lamp, parts: p }); setStatus(""); }) // show every finished step: it is newer than what is on screen
       .catch((e) => { if (!pending.current) { setExact(null); setStatus(`Error: ${e.message}`); } }) // never leave stale parts exportable
       .finally(() => {
         busy.current = false;
         const next = pending.current;
         pending.current = null;
-        if (next) runPreview(next);
+        if (next) runPreview(next.job, next.lamp);
       });
   };
   const job: Job = useMemo(() => ({ typeId, params, ctx, design: isDesigner ? design : undefined }), [typeId, params, ctx, isDesigner, design]);
-  useEffect(() => runPreview(job), [job]);
+  useEffect(() => runPreview(job, act.id), [job, act.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Decorative parts are plain JS meshes: rebuilt synchronously on every tick, so they never lag.
   const meshParts = useMemo(() => {
-    try {
-      return { parts: (type.meshParts?.(params, ctx) ?? []).map((m) => ({ name: m.name, pose: m.pose, vertices: m.mesh.vertices, triangles: m.mesh.triangles, bbox: bboxOf(m.mesh.vertices) })), error: "" };
-    } catch (e) {
-      return { parts: [], error: (e as Error).message };
-    }
-  }, [type, params, ctx]);
+    try { return { parts: meshPartsOf(typeId, params, ctx), error: "" }; } catch (e) { return { parts: [] as Shown[], error: (e as Error).message }; }
+  }, [typeId, params, ctx]);
 
+  const mine = exact && exact.lamp === act.id && exact.job.typeId === typeId ? exact : null;
   // Exact parts lag the slider by one kernel build; until it lands, stretch the last mesh by the estimated size change.
   const stretch = (name: string): Vec3 => {
-    if (!exact || exact.job.typeId !== typeId || !type.size) return [1, 1, 1];
+    if (!mine || !type.size) return [1, 1, 1];
     try {
-      const [a, b] = [type.size(exact.job.params, exact.job.ctx)[name], type.size(params, ctx)[name]];
+      const [a, b] = [type.size(mine.job.params, mine.job.ctx)[name], type.size(params, ctx)[name]];
       return a && b ? (a.map((v, i) => (v > 0 && b[i] > 0 ? b[i] / v : 1)) as Vec3) : [1, 1, 1];
     } catch {
       return [1, 1, 1];
@@ -264,16 +234,46 @@ export default function App() {
   };
   // A part the new values no longer make (base style switched) disappears now, not when the rebuild lands.
   const current = (name: string) => {
-    try { return !type.size || !exact || !(name in type.size(exact.job.params, exact.job.ctx)) || name in type.size(params, ctx); } catch { return true; }
+    try { return !type.size || !mine || !(name in type.size(mine.job.params, mine.job.ctx)) || name in type.size(params, ctx); } catch { return true; }
   };
   const warnings = useMemo(() => { try { return type.warn?.(params, ctx) ?? []; } catch { return []; } }, [type, params, ctx]);
   const error = meshParts.error || (status.startsWith("Error") ? status : "");
-  const parts: Shown[] = error ? [] : [
-    ...(exact && exact.job.typeId === typeId ? exact.parts : []).filter((p) => current(p.name)).map((p) => ({ ...p, scale: stretch(p.name) })),
-    ...meshParts.parts.map((p) => ({ ...p, scale: [1, 1, 1] as Vec3 })),
-  ];
+  // Inactive lamps show the parts they had when last active, so only the active lamp rebuilds while sliders move.
+  type Snap = { typeId: string; params: Params; design?: Design; ctx: FitCtx; parts: Shown[] };
+  const snaps = useRef(new Map<string, Snap>());
+  const meshNames = new Set(meshParts.parts.map((p) => p.name));
+  const snap = snaps.current.get(act.id);
+  const exactParts: Shown[] = mine
+    ? mine.parts.filter((p) => current(p.name)).map((p) => ({ ...p, scale: stretch(p.name) }))
+    : snap?.typeId === typeId ? snap.parts.filter((p) => !meshNames.has(p.name)) : [];
+  const parts: Shown[] = error ? [] : [...exactParts, ...meshParts.parts];
+  if (mine && parts.length) snaps.current.set(act.id, { typeId, params: mine.job.params, design: mine.job.design, ctx: mine.job.ctx, parts });
+  // Lamps opened from a file (or changed by undo, or by new hardware) get built one at a time while the kernel is idle.
+  const [built, setBuilt] = useState(0);
+  const designOf = (l: Lamp) => (l.typeId === "designer" ? l.design : undefined);
+  useEffect(() => {
+    if (!mine || busy.current) return;
+    const l = doc.lamps.find((x) => { const s = snaps.current.get(x.id); return x.id !== act.id && !(s && s.typeId === x.typeId && s.params === x.params && s.design === designOf(x) && s.ctx === ctx); });
+    if (!l) return;
+    const job = { typeId: l.typeId, params: l.params, ctx, design: designOf(l) };
+    let mesh: Shown[] = [];
+    try { mesh = meshPartsOf(l.typeId, l.params, ctx); } catch { /* the build reports it */ }
+    call<PreviewPart[]>("preview", job)
+      .then((p) => snaps.current.set(l.id, { ...job, parts: [...p.map((q) => ({ ...q, scale: [1, 1, 1] as Vec3 })), ...mesh] }))
+      .catch(() => snaps.current.set(l.id, { ...job, parts: mesh }))
+      .finally(() => setBuilt((n) => n + 1));
+  }, [mine, doc.lamps, ctx, built]); // eslint-disable-line react-hooks/exhaustive-deps
+  const fallback = useRef(new WeakMap<Lamp, Shown[]>());
+  const partsOf = (l: Lamp): Shown[] => {
+    if (l.id === act.id) return parts;
+    const s = snaps.current.get(l.id);
+    if (s?.typeId === l.typeId) return s.parts;
+    let m = fallback.current.get(l);
+    if (!m) { try { m = meshPartsOf(l.typeId, l.params, ctx); } catch { m = []; } fallback.current.set(l, m); }
+    return m;
+  };
 
-  const base = `${typeId}-${hw.holderId}-${hw.mount}`;
+  const base = slug(act.name) === slug(type.label) ? `${typeId}-${hw.holderId}-${hw.mount}` : slug(act.name);
   const save = (data: Blob | Uint8Array, name: string) =>
     download(data, name).catch((e) => setStatus(`Download not saved: ${e?.message ?? e?.code ?? e}`));
   const withFiles = (use: (files: ExportPart[]) => void) => {
@@ -287,116 +287,285 @@ export default function App() {
       const f = files.find((x) => x.name === name)!;
       save(fmt === "3mf" ? to3MF([f]) : f[fmt], `${base}-${name}.${fmt}`);
     });
-  const zipAll = () =>
-    withFiles(async (ex) => {
-      const files: Record<string, Uint8Array> = { [`${base}.3mf`]: to3MF(ex) };
-      for (const p of ex) {
-        files[`${base}-${p.name}.step`] = new Uint8Array(await p.step.arrayBuffer());
-        files[`${base}-${p.name}.stl`] = new Uint8Array(await p.stl.arrayBuffer());
+  const filesOf = async (ex: ExportPart[], stem: string, dir = "") => {
+    const files: Record<string, Uint8Array> = { [`${dir}${stem}.3mf`]: to3MF(ex) };
+    for (const p of ex) {
+      files[`${dir}${stem}-${p.name}.step`] = new Uint8Array(await p.step.arrayBuffer());
+      files[`${dir}${stem}-${p.name}.stl`] = new Uint8Array(await p.stl.arrayBuffer());
+    }
+    return files;
+  };
+  const zipAll = () => withFiles(async (ex) => save(zipSync(await filesOf(ex, base)), `${base}.zip`));
+  const exportScene = async () => {
+    try {
+      const all: Record<string, Uint8Array> = {};
+      for (const [i, l] of doc.lamps.entries()) {
+        setStatus(`Preparing lamp ${i + 1} of ${doc.lamps.length}…`);
+        const ex = await call<ExportPart[]>("export", { typeId: l.typeId, params: l.params, ctx, design: l.typeId === "designer" ? l.design : undefined });
+        Object.assign(all, await filesOf(ex, slug(l.name), `${i + 1}-${slug(l.name)}/`));
       }
-      save(zipSync(files), `${base}.zip`);
-    });
+      setStatus("");
+      save(zipSync(all), `${slug(doc.name)}-scene.zip`);
+    } catch (e) { setStatus(`Error: ${(e as Error).message}`); }
+  };
 
+  // ---------- Project files ----------
+  const savedDoc = useRef<Doc | null>(doc); // a restored session counts as unchanged until edited
+  const dirty = savedDoc.current !== doc;
+  const openInput = useRef<HTMLInputElement>(null);
+  const saveFile = () => { save(new Blob([saveProject(doc, hw)], { type: "application/json" }), `${slug(doc.name)}.lumos`); savedDoc.current = doc; setNote("Project saved"); };
+  const openFile = async (f: File | undefined) => {
+    if (!f) return;
+    try {
+      if (f.size > MAX_PROJECT_BYTES) throw new Error("Project file is over 2 MB.");
+      const p = loadProject(await f.text());
+      snaps.current.clear();
+      setDoc(() => p.doc);
+      setHw(p.hw);
+      savedDoc.current = null;
+      setRefit((n) => n + 1);
+      setNote(`Opened ${f.name}: ${p.doc.lamps.length} lamp${p.doc.lamps.length > 1 ? "s" : ""}`);
+    } catch (e) { setNote(`Not opened: ${(e as Error).message}`); }
+  };
+
+  // ---------- Scene ----------
+  const nextAt = (): [number, number] => [Math.max(...doc.lamps.map((l) => l.at[0])) + 350, 0];
+  const addLamp = (l: Lamp) => { setDoc((d) => ({ ...d, lamps: [...d.lamps, l], active: l.id })); setSel(null); setRefit((n) => n + 1); };
+  const duplicate = () => addLamp({ ...structuredClone(act), id: newId(), name: `${act.name} copy`, at: [act.at[0] + 300, act.at[1]] });
+  const remove = () => {
+    if (doc.lamps.length < 2) return setNote("A scene keeps at least one lamp");
+    setDoc((d) => { const lamps = d.lamps.filter((l) => l.id !== d.active); return { ...d, lamps, active: lamps[Math.max(0, d.lamps.findIndex((l) => l.id === d.active) - 1)].id }; });
+    setSel(null);
+  };
+  const place = (id: string, at: [number, number], rotZ: number) => setDoc((d) => ({ ...d, lamps: d.lamps.map((l) => (l.id === id ? { ...l, at, rotZ } : l)) }));
+
+  // ---------- View state ----------
   const shell = usePanelSizes();
   const [tabA, setTabA] = useState("shape");
   const [tabB, setTabB] = useState("export");
   const [view, setView] = useState<View>("iso");
   const [grid, setGrid] = useState(true);
+  const [shading, setShading] = useState<Shading>("solid");
+  const [tool, setTool] = useState<Tool>("select");
+  const [bulbs, setBulbs] = useState(false);
+  const [section, setSection] = useState({ on: false, angle: 0, offset: 0 });
+  const [slice, setSlice] = useState({ on: false, z: 0 });
+  const [sliceRange, setSliceRange] = useState<[number, number] | null>(null);
+  const [sel, setSel] = useState<Sel>(null);
+  const [measure, setMeasure] = useState<Vec3[]>([]);
+  const [dialog, setDialog] = useState<"" | "camera" | "display" | "keys" | "about">("");
+  const [prefs, setPrefs] = useState<ViewPrefs>(loadPrefs);
+  useEffect(() => { try { localStorage.setItem(VIEW_KEY, JSON.stringify(prefs)); } catch { /* storage off */ } }, [prefs]);
+  const [fmt, setFmt] = useState<Record<string, "step" | "stl" | "3mf">>({});
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
-  const [theme, setTheme] = useState<"dark" | "light">(() => (localStorage.getItem(THEME_KEY) as "dark" | "light" | null) ?? (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"));
+  const [theme, setTheme] = useState<"dark" | "light">(() => (localStorage.getItem(THEME_KEY) === "light" ? "light" : "dark")); // dark unless the user picked light
   useEffect(() => { document.documentElement.dataset.theme = theme; try { localStorage.setItem(THEME_KEY, theme); } catch { /* storage off */ } }, [theme]);
+  const onSliceRange = useCallback((r: [number, number] | null) => {
+    // Called after every render of the view: only real changes may set state, or it loops.
+    setSliceRange((o) => (o && r && o[0] === r[0] && o[1] === r[1]) || o === r ? o : r);
+    if (r) setSlice((s) => (s.z >= r[0] && s.z <= r[1] ? s : { ...s, z: r[1] }));
+  }, []);
+  const startSlice = () => {
+    if (slice.on) return setSlice({ ...slice, on: false });
+    if (!sel || sel.lamp !== act.id) { const p = parts.find((q) => TRANSLUCENT.test(q.name)) ?? parts[0]; if (!p) return; setSel({ lamp: act.id, part: p.name }); }
+    setSlice({ on: true, z: Infinity });
+  };
+  const cancel = () => { setTool("select"); setMeasure([]); setSlice({ ...slice, on: false }); };
+  const frame = () => setRefit((n) => n + 1);
+  const pickView = (v: View) => { setView(v); frame(); };
+  const dist = measure.length === 2 ? Math.hypot(...measure[0].map((v, i) => v - measure[1][i])) : null;
+
   const shown = type.params.filter((p) => (!p.show || p.show(params)) && p.group !== COLOUR_GROUP);
   const hasColours = type.params.some((p) => p.key === "shadeColour");
   const nominal = MOUNT_DIMS[hw.mount].filter((k) => ctx.holder.dims[k] === holder.dims[k]).length;
-  const changeType = (id: string) => { setTypeId(id); setParams(defaults(lampById(id))); };
 
-  const param = (p: Param) => (
-    <div key={p.key} className="param">
-      {p.options ? (
-        <label>
-          <span>{p.label}</span>
-          <select value={params[p.key] ?? p.default} onChange={(e) => setParams({ ...params, [p.key]: +e.target.value })}>
-            {p.options.map((o, v) => <option key={o} value={v}>{o}</option>)}
-          </select>
-          {p.hints && <small className="muted">{p.hints[params[p.key] ?? p.default]}</small>}
-        </label>
-      ) : (
-        <label>
-          <span>{p.label}{p.unit ? ` (${p.unit})` : ""}</span>
-          <div className="row">
-            <input type="range" min={p.min} max={p.max} step={p.step} value={params[p.key] ?? p.default} aria-label={p.label}
-              onChange={(e) => setParams({ ...params, [p.key]: +e.target.value })} />
-            <input type="number" min={p.min} max={p.max} step={p.step} value={params[p.key] ?? p.default} aria-label={`${p.label} value`}
+  // ---------- Menus ----------
+  const menus: Menu[] = [
+    { label: "File", items: [
+      { label: "New project", keys: ["Ctrl+Alt+N"], run: () => { snaps.current.clear(); setDoc(() => newDoc()); setSel(null); savedDoc.current = null; setNote("New project · Ctrl+Z brings the old one back"); } },
+      { label: "Open project…", keys: ["Ctrl+O"], run: () => openInput.current?.click() },
+      { label: "Save project", keys: ["Ctrl+S"], run: saveFile },
+      "-",
+      { label: "Import sample…", keys: ["Ctrl+I"], run: () => { setTabA("import"); if (shell.sizes.ca) shell.set({ ca: false }); requestAnimationFrame(() => document.querySelector<HTMLInputElement>(".sample input[type=file]")?.click()); } },
+      { label: "Export active lamp", sub: [
+        ...parts.map((p) => ({ label: `${p.name}: STEP / STL / 3MF`, sub: (["step", "stl", "3mf"] as const).map((f) => ({ label: f.toUpperCase(), run: () => savePart(p.name, f) })) })),
+        "-", { label: "All parts (.zip)", keys: ["Ctrl+E"], run: zipAll, disabled: !parts.length },
+      ] },
+      { label: "Export scene (.zip, folder per lamp)", keys: ["Ctrl+Shift+E"], run: exportScene },
+    ] },
+    { label: "Edit", items: [
+      { label: "Undo", keys: ["Ctrl+Z"], run: hist.undo, disabled: !hist.canUndo },
+      { label: "Redo", keys: ["Ctrl+Shift+Z", "Ctrl+Y"], run: hist.redo, disabled: !hist.canRedo },
+      "-",
+      { label: "Duplicate lamp", keys: ["Shift+D"], run: duplicate },
+      { label: "Delete lamp", keys: ["Delete"], run: remove, disabled: doc.lamps.length < 2 },
+      { label: "Reset lamp to defaults", run: () => updateActive((l) => ({ ...l, params: defaults(type), design: isDesigner ? DEFAULT_DESIGN : undefined }), true) },
+      { label: "Reset measured hardware sizes", run: () => setHw({ ...hw, overrides: { ...hw.overrides, [holder.id]: {} } }) },
+      "-",
+      { label: "Camera settings…", run: () => setDialog("camera") },
+      { label: "Display settings…", run: () => setDialog("display") },
+    ] },
+    { label: "View", items: [
+      { label: "Frame lamp", keys: ["F", "."], run: frame },
+      ...VIEWS.map(([v, label, k]) => ({ label, keys: [k], run: () => pickView(v), checked: view === v })),
+      "-",
+      ...SHADINGS.map(([s, label]) => ({ label: `${label} shading`, run: () => setShading(s), checked: shading === s })),
+      { label: "Cycle shading", keys: ["Z"], run: () => setShading(SHADINGS[(SHADINGS.findIndex(([s]) => s === shading) + 1) % 3][0]) },
+      "-",
+      { label: "Grid", keys: ["Shift+G"], run: () => setGrid(!grid), checked: grid },
+      { label: "Section view", keys: ["Shift+S"], run: () => setSection({ ...section, on: !section.on }), checked: section.on },
+      { label: "Light bulbs on", keys: ["L"], run: () => setBulbs(!bulbs), checked: bulbs },
+      "-",
+      { label: "Tools panel", keys: ["T"], run: () => shell.set({ ca: !shell.sizes.ca }), checked: !shell.sizes.ca },
+      { label: "Output panel", keys: ["N"], run: () => shell.set({ cb: !shell.sizes.cb }), checked: !shell.sizes.cb },
+      { label: "Light theme", run: () => setTheme(theme === "dark" ? "light" : "dark"), checked: theme === "light" },
+      { label: "Reset layout", run: shell.reset },
+    ] },
+    { label: "Add", items: [
+      ...lampTypes.map((t) => ({ label: t.label, run: () => addLamp(newLamp(t.id, nextAt())) })),
+      "-",
+      { label: "From catalogue…", run: () => { setTabA("catalogue"); if (shell.sizes.ca) shell.set({ ca: false }); } },
+    ] },
+    { label: "Tools", items: [
+      ...TOOLS.map(([t, label, , k]) => ({ label, keys: [k], run: () => { setTool(t); if (t !== "measure") setMeasure([]); }, checked: tool === t })),
+      { label: "Slice selected part", keys: ["S"], run: startSlice, checked: slice.on },
+      { label: "Cancel tool", keys: ["Escape"], run: cancel },
+      "-",
+      { label: "Light Designer (new lamp)", run: () => addLamp(newLamp("designer", nextAt())) },
+      { label: "Fit-test piece (new)", run: () => addLamp(newLamp("fit-test", nextAt())) },
+    ] },
+    { label: "Help", items: [
+      { label: "Keyboard shortcuts", keys: ["?"], run: () => setDialog("keys") },
+      { label: "About Lumos", run: () => setDialog("about") },
+    ] },
+  ];
+
+  // ---------- Panels ----------
+  const param = (p: Param) => {
+    const v = params[p.key] ?? p.default;
+    return (
+      <label key={p.key} className={`field${v !== p.default ? " changed" : ""}`}>
+        <span title={p.label}>{p.label}{p.unit ? ` (${p.unit})` : ""}</span>
+        {p.options ? (
+          <div className="col">
+            <select value={v} onChange={(e) => setParams({ ...params, [p.key]: +e.target.value }, true)}>
+              {p.options.map((o, i) => <option key={o} value={i}>{o}</option>)}
+            </select>
+            {p.hints && <small className="muted">{p.hints[v]}</small>}
+          </div>
+        ) : (
+          <div className="row slider">
+            <input type="range" min={p.min} max={p.max} step={p.step} value={v} aria-label={p.label} onChange={(e) => setParams({ ...params, [p.key]: +e.target.value })} />
+            <input type="number" min={p.min} max={p.max} step={p.step} value={v} aria-label={`${p.label} value`}
               onChange={(e) => setParams({ ...params, [p.key]: Math.min(p.max, Math.max(p.min, +e.target.value)) })} />
           </div>
-        </label>
-      )}
-    </div>
-  );
+        )}
+      </label>
+    );
+  };
+  const group = (key: string, title: string, icon: IconName, body: React.ReactNode, opts: { open?: boolean; extra?: React.ReactNode; changed?: boolean } = {}) => {
+    const open = openGroups[key] ?? !!opts.open;
+    return (
+      <details key={key} className="group" open={open} onToggle={(e) => { const o = (e.currentTarget as HTMLDetailsElement).open; if (o !== open) setOpenGroups({ ...openGroups, [key]: o }); }}>
+        <summary><Icon name={icon} size={14} /><span className="g-title">{title}</span>{opts.changed && <span className="dot" title="Changed from the default" aria-label="changed" />}{opts.extra}</summary>
+        <div className="stack">{body}</div>
+      </details>
+    );
+  };
 
   const shapeTab = (
     <>
       {isDesigner && <DesignerPanel design={design} setDesign={setDesign} selected={selected} setSelected={setSelected} onReset={() => { setDesign(DEFAULT_DESIGN); setSelected(null); }} />}
-      {groupsOf(shown).map(([g, ps]) => {
-        if (!g) return <div key="_" className="stack">{ps.map(param)}</div>;
-        const open = openGroups[g] ?? !ADVANCED.test(g);
-        const changed = ps.some((p) => (params[p.key] ?? p.default) !== p.default);
-        return (
-          <details key={g} className="group" open={open} onToggle={(e) => { const o = (e.currentTarget as HTMLDetailsElement).open; if (o !== open) setOpenGroups({ ...openGroups, [g]: o }); }}>
-            <summary>
-              <span className="g-title">{g}</span>
-              {changed && <span className="dot" title="Changed from the default" aria-label="changed" />}
-              <small>{ps.length} {ps.length === 1 ? "setting" : "settings"}</small>
-            </summary>
-            <div className="stack">{ps.map(param)}</div>
-          </details>
-        );
-      })}
+      {groupsOf(shown).map(([g, ps], i) => !g ? <div key="_" className="stack">{ps.map(param)}</div>
+        : group(`${typeId}:${g}`, g, groupIcon(g), ps.map(param), { open: i === 0, changed: ps.some((p) => (params[p.key] ?? p.default) !== p.default), extra: <small>{ps.length}</small> }))}
+    </>
+  );
+
+  const sceneTab = (
+    <>
+      <ul className="outliner" role="listbox" aria-label="Lamps in the scene">
+        {doc.lamps.map((l) => (
+          <li key={l.id} role="option" aria-selected={l.id === act.id} className={l.id === act.id ? "on" : undefined} onClick={() => activate(l.id)}>
+            <Icon name={l.typeId === "designer" ? "shape" : "logo"} size={14} />
+            <span className="o-name">{l.name}</span>
+            <small>{lampById(l.typeId).label}</small>
+            <button className="icon-btn ghost" title={l.hidden ? "Show" : "Hide"} aria-label={`${l.hidden ? "Show" : "Hide"} ${l.name}`} aria-pressed={!l.hidden}
+              onClick={(e) => { e.stopPropagation(); setDoc((d) => ({ ...d, lamps: d.lamps.map((x) => (x.id === l.id ? { ...x, hidden: !x.hidden || undefined } : x)) })); }}>
+              <Icon name={l.hidden ? "eyeOff" : "eye"} size={14} />
+            </button>
+          </li>
+        ))}
+      </ul>
+      <div className="row tools-row">
+        <select aria-label="Add a lamp" value="" onChange={(e) => e.target.value && addLamp(newLamp(e.target.value, nextAt()))}>
+          <option value="">+ Add lamp…</option>
+          {lampTypes.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+        </select>
+        <button className="icon-btn" onClick={duplicate} title="Duplicate (Shift+D)" aria-label="Duplicate lamp"><Icon name="copy" /></button>
+        <button className="icon-btn" onClick={remove} disabled={doc.lamps.length < 2} title="Delete (Del)" aria-label="Delete lamp"><Icon name="trash" /></button>
+      </div>
+      {group("scene:obj", act.name, "settings", (
+        <>
+          <label className="field"><span>Name</span><input type="text" value={act.name} maxLength={60} onChange={(e) => updateActive((l) => ({ ...l, name: e.target.value }))} /></label>
+          {(["X", "Y"] as const).map((k, i) => (
+            <label key={k} className="field"><span>Position {k} (mm)</span>
+              <input type="number" step={5} value={act.at[i]} onChange={(e) => { const at: [number, number] = [...act.at]; at[i] = +e.target.value || 0; updateActive((l) => ({ ...l, at })); }} />
+            </label>
+          ))}
+          <label className="field"><span>Rotation (°)</span><input type="number" step={5} min={-360} max={360} value={act.rotZ} onChange={(e) => updateActive((l) => ({ ...l, rotZ: Math.max(-360, Math.min(360, +e.target.value || 0)) }))} /></label>
+        </>
+      ), { open: true })}
+      {group("scene:project", "Project", "folder", (
+        <>
+          <label className="field"><span>Name</span><input type="text" value={doc.name} maxLength={60} onChange={(e) => setDoc((d) => ({ ...d, name: e.target.value }), false)} /></label>
+          <div className="row two">
+            <button onClick={() => openInput.current?.click()}><Icon name="folder" /> Open…</button>
+            <button onClick={saveFile}><Icon name="save" /> Save</button>
+          </div>
+        </>
+      ))}
     </>
   );
 
   const hardwareTab = (
     <>
-      <label>
+      <label className="field">
         <span>Lamp holder</span>
         <select value={hw.holderId} onChange={(e) => { const h = HOLDERS.find((x) => x.id === e.target.value)!; setHw({ ...hw, holderId: h.id, mount: h.mounts.includes(hw.mount) ? hw.mount : h.mounts[0] }); }}>
           {HOLDERS.map((h) => <option key={h.id} value={h.id}>{h.label}</option>)}
         </select>
       </label>
-      <label>
+      <label className="field">
         <span>Mounting</span>
         <select value={hw.mount} onChange={(e) => setHw({ ...hw, mount: e.target.value as Mount })}>
           {holder.mounts.map((m) => <option key={m} value={m}>{MOUNT_LABELS[m]}</option>)}
         </select>
       </label>
-      <details className="group">
-        <summary><span className="g-title">Measured sizes (mm)</span>{nominal > 0 && <small className="note">{nominal} nominal · measure yours</small>}</summary>
-        <div className="stack">
+      {group("hw:dims", "Measured sizes (mm)", "measure", (
+        <>
           {MOUNT_DIMS[hw.mount].map((k) => (
-            <label key={k} className="dim">
-              <span>{DIM_LABELS[k]} {ctx.holder.dims[k] === holder.dims[k] && <em>nominal, measure yours</em>}</span>
-              <input type="number" min={0} step={k === "bossCount" ? 1 : 0.05} value={ctx.holder.dims[k]}
-                onChange={(e) => setDim(k, Math.max(0, +e.target.value))} />
+            <label key={k} className="field">
+              <span>{DIM_LABELS[k]}{ctx.holder.dims[k] === holder.dims[k] && <em> · nominal</em>}</span>
+              <input type="number" min={0} step={k === "bossCount" ? 1 : 0.05} value={ctx.holder.dims[k]} onChange={(e) => setDim(k, Math.max(0, +e.target.value))} />
             </label>
           ))}
           <button onClick={() => setHw({ ...hw, overrides: { ...hw.overrides, [holder.id]: {} } })}>Reset to standard</button>
-        </div>
-      </details>
-      <details className="group">
-        <summary><span className="g-title">Printer</span><small>{PRINTERS.find((p) => p.id === hw.printerId)!.label}</small></summary>
-        <div className="stack">
-          <label>
+        </>
+      ), { extra: nominal > 0 ? <small className="note">{nominal} nominal</small> : undefined })}
+      {group("hw:printer", "Printer", "hardware", (
+        <>
+          <label className="field">
             <span>Printer type</span>
             <select value={hw.printerId} onChange={(e) => setHw({ ...hw, printerId: e.target.value, holeComp: PRINTERS.find((p) => p.id === e.target.value)!.holeComp })}>
               {PRINTERS.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
             </select>
           </label>
-          <label className="dim">
-            <span>Hole compensation (added to every hole Ø, mm)</span>
+          <label className="field">
+            <span title="Added to every hole Ø">Hole compensation (mm)</span>
             <input type="number" min={0} max={2} step={0.05} value={hw.holeComp} onChange={(e) => setHw({ ...hw, holeComp: Math.min(2, Math.max(0, +e.target.value)) })} />
           </label>
-        </div>
-      </details>
+        </>
+      ))}
     </>
   );
 
@@ -405,77 +574,147 @@ export default function App() {
       {parts.length === 0 && <p className="muted">{error ? "Fix the error to export." : "Building parts…"}</p>}
       {parts.map((p) => (
         <div key={p.name} className="part">
-          <div className="part-head"><strong>{p.name}</strong><small>{size(p)} mm</small></div>
-          {p.name === "shade" && params.pattern > 0 && <small className="muted">STEP is the outer form without holes; print from STL/3MF.</small>}
-          <div className="formats" role="group" aria-label={`Download ${p.name}`}>
-            {(["step", "stl", "3mf"] as const).map((f) => <button key={f} onClick={() => savePart(p.name, f)}>{f.toUpperCase()}</button>)}
-          </div>
+          <strong title={p.name}>{p.name}</strong>
+          <small>{size(p)}</small>
+          <select aria-label={`${p.name} format`} value={fmt[p.name] ?? "stl"} onChange={(e) => setFmt({ ...fmt, [p.name]: e.target.value as "stl" })}>
+            <option value="stl">STL</option><option value="3mf">3MF</option><option value="step">STEP</option>
+          </select>
+          <button className="icon-btn" onClick={() => savePart(p.name, fmt[p.name] ?? "stl")} title={`Download ${p.name}`} aria-label={`Download ${p.name}`}><Icon name="download" /></button>
+          {p.name === "shade" && params.pattern > 0 && (fmt.shade ?? "stl") === "step" && <small className="muted span">STEP is the outer form without holes; print from STL/3MF.</small>}
         </div>
       ))}
-      {parts.length > 0 && <button className="primary wide" onClick={zipAll}><Icon name="zip" size={18} /> Download all (.zip)</button>}
+      {parts.length > 0 && <button className="primary wide" onClick={zipAll}><Icon name="zip" /> All parts (.zip)</button>}
+      <button className="wide" onClick={exportScene} title="Every lamp, one folder each (Ctrl+Shift+E)"><Icon name="scene" /> Whole scene ({doc.lamps.length} lamp{doc.lamps.length > 1 ? "s" : ""})</button>
     </>
   );
 
-  const coloursTab = hasColours ? (
+  const opacityField = (
+    <label className="field"><span>Shade opacity (%)</span>
+      <div className="row slider">
+        <input type="range" min={5} max={100} step={1} value={Math.round(prefs.shadeOpacity * 100)} aria-label="Shade opacity" onChange={(e) => setPrefs({ ...prefs, shadeOpacity: +e.target.value / 100 })} />
+        <input type="number" min={5} max={100} step={1} value={Math.round(prefs.shadeOpacity * 100)} aria-label="Shade opacity value" onChange={(e) => setPrefs({ ...prefs, shadeOpacity: Math.min(1, Math.max(0.05, +e.target.value / 100)) })} />
+      </div>
+    </label>
+  );
+  const coloursTab = (
     <>
-      <ColourPicker label="Shade" value={params.shadeColour ?? 0} set={(i) => setParams({ ...params, shadeColour: i })} />
-      <ColourPicker label="Base & other parts" value={params.baseColour ?? 0} set={(i) => setParams({ ...params, baseColour: i })} />
+      {hasColours ? (
+        <>
+          <ColourSelect label="Shade" value={params.shadeColour ?? 0} set={(i) => setParams({ ...params, shadeColour: i }, true)} />
+          <ColourSelect label="Base & parts" value={params.baseColour ?? 0} set={(i) => setParams({ ...params, baseColour: i }, true)} />
+        </>
+      ) : <p className="muted">Filament colours apply to lamps with a shade.</p>}
+      {opacityField}
       <small className="muted">Preview only: printed colour varies by batch and light.</small>
     </>
-  ) : <p className="muted">Colours apply to lamps with a shade.</p>;
+  );
 
   const checksTab = (
     <>
-      {warnings.length ? <ul className="checks">{warnings.map((w) => <li key={w}><Icon name="warn" size={18} /><span>{w}</span></li>)}</ul>
-        : <p className="ok"><Icon name="checks" size={18} /> No fit or clearance issues found.</p>}
-      {nominal > 0 && <p className="muted">{nominal} holder size{nominal > 1 ? "s are" : " is"} still nominal. Measure your part with calipers under Hardware → Measured sizes.</p>}
+      {warnings.length ? <ul className="checks">{warnings.map((w) => <li key={w}><Icon name="warn" /><span>{w}</span></li>)}</ul>
+        : <p className="ok"><Icon name="checks" /> No fit or clearance issues found.</p>}
+      {nominal > 0 && <p className="muted">{nominal} holder size{nominal > 1 ? "s are" : " is"} still nominal. Measure yours under Hardware → Measured sizes.</p>}
     </>
   );
 
-  const header = (
-    <header className="brand">
-      <span className="logo" aria-hidden="true"><Icon name="logo" /></span>
-      <h1>Lumos</h1>
-      <label className="type-pick">
-        <span className="sr">Lamp type</span>
-        <select value={typeId} onChange={(e) => changeType(e.target.value)} title="Lamp type">
-          {lampTypes.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+  const camDialog = (
+    <div className="stack">
+      <label className="field"><span>Lens (mm)</span>
+        <div className="row slider">
+          <input type="range" min={12} max={200} step={1} value={prefs.cam.lens} aria-label="Lens" onChange={(e) => setPrefs({ ...prefs, cam: { ...prefs.cam, lens: +e.target.value } })} />
+          <input type="number" min={12} max={200} step={1} value={prefs.cam.lens} aria-label="Lens value" onChange={(e) => setPrefs({ ...prefs, cam: { ...prefs.cam, lens: Math.min(200, Math.max(12, +e.target.value)) } })} />
+        </div>
+      </label>
+      <label className="field"><span>Projection</span>
+        <select value={prefs.cam.ortho ? "o" : "p"} onChange={(e) => { setPrefs({ ...prefs, cam: { ...prefs.cam, ortho: e.target.value === "o" } }); frame(); }}>
+          <option value="p">Perspective</option><option value="o">Orthographic</option>
         </select>
       </label>
-      <button className="icon-btn" onClick={() => setTheme(theme === "dark" ? "light" : "dark")} title={`Switch to ${theme === "dark" ? "light" : "dark"} theme`} aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}>
-        <Icon name={theme === "dark" ? "sun" : "moon"} />
-      </button>
-    </header>
+      <label className="field"><span>Clip start (mm)</span><input type="number" min={0.1} max={100} step={0.1} value={prefs.cam.near} onChange={(e) => setPrefs({ ...prefs, cam: { ...prefs.cam, near: Math.min(100, Math.max(0.1, +e.target.value)) } })} /></label>
+      <label className="field"><span>Clip end (mm)</span><input type="number" min={1000} max={100000} step={100} value={prefs.cam.far} onChange={(e) => setPrefs({ ...prefs, cam: { ...prefs.cam, far: Math.min(100000, Math.max(1000, +e.target.value)) } })} /></label>
+      <button onClick={() => setPrefs({ ...prefs, cam: CAMERA_DEFAULT })}>Reset camera (55 mm)</button>
+    </div>
   );
+  const keyRows = menus.flatMap((m) => m.items.flatMap((i) => (i === "-" ? [] : i.sub ? i.sub : [i]))).filter((i) => i !== "-" && i.keys) as { label: string; keys: string[] }[];
 
   const { sizes, portrait } = shell;
-  const gridColours = theme === "dark" ? ["#4a505a", "#2c3038"] : ["#b9b2a6", "#ddd7cc"];
+  const sliceLayer = sliceRange ? Math.round((Math.min(slice.z, sliceRange[1]) - sliceRange[0]) / LAYER) : 0;
+  const layers = sliceRange ? Math.round((sliceRange[1] - sliceRange[0]) / LAYER) : 0;
   return (
     <div className="app" style={{ ["--a" as string]: sizes.ca ? "auto" : `${sizes.a}px`, ["--b" as string]: sizes.cb ? "auto" : `${sizes.b}px` }}>
-      <Panel side="a" portrait={portrait} header={header} active={tabA} setActive={setTabA} size={sizes.a} collapsed={sizes.ca}
+      <MenuBar menus={menus}>
+        <span className="logo" aria-hidden="true"><Icon name="logo" size={14} /></span>
+        <span className="project" title={dirty ? "Changed since last save" : "Saved"}>{doc.name}{dirty && <span className="dot" aria-label="unsaved changes" />}</span>
+        <button className="icon-btn ghost" onClick={hist.undo} disabled={!hist.canUndo} title="Undo (Ctrl+Z)" aria-label="Undo"><Icon name="undo" /></button>
+        <button className="icon-btn ghost" onClick={hist.redo} disabled={!hist.canRedo} title="Redo (Ctrl+Shift+Z)" aria-label="Redo"><Icon name="redo" /></button>
+        <label className="type-pick"><span className="sr">Lamp type</span>
+          <select value={typeId} onChange={(e) => changeType(e.target.value)} title="Type of the active lamp">
+            {lampTypes.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+          </select>
+        </label>
+      </MenuBar>
+      <input ref={openInput} type="file" accept=".lumos,.json,application/json" hidden onChange={(e) => { openFile(e.target.files?.[0]); e.target.value = ""; }} />
+
+      <Panel side="a" portrait={portrait} active={tabA} setActive={setTabA} size={sizes.a} collapsed={sizes.ca}
         resize={(a) => shell.set({ a })} toggle={() => shell.set({ ca: !sizes.ca })}
-        tabs={[{ id: "catalogue", label: "Catalogue", icon: "catalogue" }, { id: "shape", label: isDesigner ? "Designer" : "Shape", icon: "shape" }, { id: "hardware", label: "Hardware", icon: "hardware" }, { id: "import", label: "Import", icon: "import" }]}>
-        {tabA === "catalogue" && <CataloguePanel apply={(t, p) => { setTypeId(t); setParams(p); setRefit((n) => n + 1); }} />}
+        tabs={[{ id: "scene", label: "Scene", icon: "scene" }, { id: "catalogue", label: "Catalogue", icon: "catalogue" }, { id: "shape", label: isDesigner ? "Designer" : "Shape", icon: "shape" }, { id: "hardware", label: "Hardware", icon: "hardware" }, { id: "import", label: "Import", icon: "import" }]}>
+        {tabA === "scene" && sceneTab}
+        {tabA === "catalogue" && <CataloguePanel apply={(t, p, name, add) => { if (add) addLamp(newLamp(t, nextAt(), p, name)); else { updateActive((l) => ({ ...l, typeId: t, params: p, name, design: undefined }), true); setRefit((n) => n + 1); } }} />}
         {tabA === "shape" && shapeTab}
         {tabA === "hardware" && hardwareTab}
         {tabA === "import" && <SamplePanel file={sampleFile} setFile={setSampleFile} meshStep={meshStep} apply={applySample} setOverlay={setOverlay} />}
       </Panel>
-      <main className="view" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) { setSampleFile(f); setTabA("import"); } }}>
-        {hasWebGL ? (
-        <Canvas camera={{ position: [250, -250, 220], up: [0, 0, 1], far: 5000 }} gl={{ alpha: true }}>
-          <ambientLight intensity={0.5} />
-          <directionalLight position={[200, -300, 400]} intensity={1.5} />
-          {grid && <gridHelper key={theme} args={[400, 40, gridColours[0], gridColours[1]]} rotation={[Math.PI / 2, 0, 0]} />}
-          <Bounds margin={1.4} maxDuration={0.3}>{parts.map((p) => <PartMesh key={p.name} part={p} colour={(p.name === "shade" ? params.shadeColour : params.baseColour) ?? 0} />)}<FitView fitKey={`${typeId}|${hw.holderId}|${hw.mount}|${refit}`} count={parts.length} view={view} /></Bounds>
-          {isDesigner && design.find((f) => f.id === selected) && <Ghost f={design.find((f) => f.id === selected)!} ctx={ctx} />}
-          {overlay && <SampleGhost mesh={overlay} pose={meshParts.parts.find((p) => p.name === "shade")?.pose ?? {}} />}
-          <OrbitControls makeDefault />
-        </Canvas>
-        ) : <div className="chip status nogl">3D preview needs WebGL, which this browser has off. Parameters and exports still work.</div>}
-        {(error || status) && <div className="chip status" role="status">{error ? `Error: ${error.replace(/^Error: /, "")}` : status}</div>}
-        <WarnChip warnings={warnings} />
-        {hasWebGL && <ViewToolbar view={view} setView={(v) => { setView(v); setRefit(refit + 1); }} refit={() => setRefit(refit + 1)} grid={grid} setGrid={setGrid} canExport={parts.length > 0} exportAll={zipAll} />}
+
+      <main className="view" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (!f) return; if (/\.(lumos|json)$/i.test(f.name)) openFile(f); else { setSampleFile(f); setTabA("import"); } }}>
+        <div className="vbar" role="toolbar" aria-label="Viewport">
+          <div className="seg" role="group" aria-label="Tool">
+            {TOOLS.map(([t, label, icon, k]) => <button key={t} className="icon-btn" aria-pressed={tool === t} title={`${label} (${k})`} aria-label={label} onClick={() => { setTool(t); if (t !== "measure") setMeasure([]); }}><Icon name={icon} /></button>)}
+            <button className="icon-btn" aria-pressed={slice.on} title="Slice selected part (S)" aria-label="Slice" onClick={startSlice}><Icon name="slice" /></button>
+          </div>
+          <select aria-label="View" title="View (numpad 0 / 1 / 3 / 7)" value={view} onChange={(e) => pickView(e.target.value as View)}>
+            {VIEWS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+          </select>
+          <select aria-label="Shading" title="Shading (Z)" value={shading} onChange={(e) => setShading(e.target.value as Shading)}>
+            {SHADINGS.map(([s, label]) => <option key={s} value={s}>{label}</option>)}
+          </select>
+          <div className="seg" role="group" aria-label="Overlays">
+            <button className="icon-btn" onClick={frame} title="Frame lamp (F)" aria-label="Frame lamp"><Icon name="fit" /></button>
+            <button className="icon-btn" aria-pressed={grid} onClick={() => setGrid(!grid)} title="Grid (Shift+G)" aria-label="Grid"><Icon name="grid" /></button>
+            <button className="icon-btn" aria-pressed={section.on} onClick={() => setSection({ ...section, on: !section.on })} title="Section view (Shift+S)" aria-label="Section view"><Icon name="section" /></button>
+            <button className="icon-btn bulb" aria-pressed={bulbs} onClick={() => setBulbs(!bulbs)} title="Light bulbs (L)" aria-label="Light bulbs"><Icon name="bulb" /></button>
+          </div>
+          {section.on && (
+            <div className="seg fields" role="group" aria-label="Section plane">
+              <label title="Section angle"><span>∠</span><input type="number" step={15} value={section.angle} aria-label="Section angle (°)" onChange={(e) => setSection({ ...section, angle: +e.target.value || 0 })} /></label>
+              <label title="Section offset (mm)"><span>±</span><input type="number" step={5} value={section.offset} aria-label="Section offset (mm)" onChange={(e) => setSection({ ...section, offset: +e.target.value || 0 })} /></label>
+            </div>
+          )}
+          {warnings.length > 0 && <button className="warn-btn" onClick={() => { setTabB("checks"); if (sizes.cb) shell.set({ cb: false }); }} title="Open fit checks"><Icon name="warn" /> {warnings.length}</button>}
+        </div>
+        <div className="canvas">
+          {hasWebGL ? (
+            <Viewport lamps={doc.lamps} active={act.id} partsOf={partsOf} shading={shading} grid={grid} theme={theme} cam={prefs.cam} shadeOpacity={prefs.shadeOpacity}
+              bulbs={bulbs} bulb={{ d: ctx.holder.dims.bulbD ?? 0, l: ctx.holder.dims.bulbL ?? 0, len: ctx.holder.dims.length ?? 0 }}
+              section={section} slice={slice} tool={tool} sel={sel} select={(s, lamp) => { setSel(s); if (lamp) activate(lamp); }} place={place}
+              measure={measure} addMeasure={(q) => setMeasure((m) => (m.length >= 2 ? [q] : [...m, q]))} onSliceRange={onSliceRange}
+              view={view} fitKey={`${act.id}|${typeId}|${hw.holderId}|${hw.mount}|${refit}`}
+              extras={<>
+                {isDesigner && design.find((f) => f.id === selected) && <Ghost f={design.find((f) => f.id === selected)!} ctx={ctx} />}
+                {overlay && <SampleGhost mesh={overlay} pose={meshParts.parts.find((p) => p.name === "shade")?.pose ?? {}} />}
+              </>} />
+          ) : <div className="chip status nogl">3D preview needs WebGL, which this browser has off. Parameters and exports still work.</div>}
+          {slice.on && sliceRange && (
+            <div className="slicer" role="group" aria-label="Slicer">
+              <button className="icon-btn ghost" onClick={() => setSlice({ ...slice, on: false })} title="Close slicer (Esc)" aria-label="Close slicer"><Icon name="close" /></button>
+              <small>{layers}</small>
+              <input type="range" aria-label="Slice height" min={sliceRange[0]} max={sliceRange[1]} step={LAYER} value={Math.min(slice.z, sliceRange[1])}
+                onChange={(e) => setSlice({ ...slice, z: +e.target.value })} />
+              <small>0</small>
+            </div>
+          )}
+        </div>
       </main>
+
       <Panel side="b" portrait={portrait} active={tabB} setActive={setTabB} size={sizes.b} collapsed={sizes.cb}
         resize={(b) => shell.set({ b })} toggle={() => shell.set({ cb: !sizes.cb })}
         tabs={[{ id: "export", label: "Export", icon: "export" }, { id: "colours", label: "Colours", icon: "colours" }, { id: "checks", label: "Checks", icon: "checks", badge: warnings.length }]}>
@@ -483,6 +722,36 @@ export default function App() {
         {tabB === "colours" && coloursTab}
         {tabB === "checks" && checksTab}
       </Panel>
+
+      <footer className="statusbar" role="status">
+        <span className={error ? "err" : undefined}>{error ? `Error: ${error.replace(/^Error: /, "")}` : note || status || "Ready"}</span>
+        <span className="sb-mid">{act.name} · {parts.length} part{parts.length === 1 ? "" : "s"} · {doc.lamps.length} lamp{doc.lamps.length === 1 ? "" : "s"}</span>
+        <span className="sb-right">
+          {slice.on && sliceRange ? `Z ${Math.min(slice.z, sliceRange[1]).toFixed(1)} mm · layer ${sliceLayer} / ${layers} at ${LAYER} mm`
+            : tool === "measure" ? (dist !== null ? `Distance ${dist.toFixed(1)} mm` : "Measure: click two points (Shift snaps to a corner)")
+            : tool === "move" || tool === "rotate" ? "Drag the gizmo · Esc to finish" : sel ? `Selected ${sel.part}` : "Click a part to select · ? for shortcuts"}
+        </span>
+      </footer>
+
+      <Dialog title="Camera settings" open={dialog === "camera"} close={() => setDialog("")}>{camDialog}</Dialog>
+      <Dialog title="Display settings" open={dialog === "display"} close={() => setDialog("")}>
+        <div className="stack">
+          {opacityField}
+          <label className="field"><span>Shading</span>
+            <select value={shading} onChange={(e) => setShading(e.target.value as Shading)}>{SHADINGS.map(([s, label]) => <option key={s} value={s}>{label}</option>)}</select>
+          </label>
+          <label className="field"><span>Theme</span>
+            <select value={theme} onChange={(e) => setTheme(e.target.value as "dark")}><option value="dark">Dark</option><option value="light">Light</option></select>
+          </label>
+        </div>
+      </Dialog>
+      <Dialog title="Keyboard shortcuts" open={dialog === "keys"} close={() => setDialog("")}>
+        <table className="keys"><tbody>{keyRows.map((r) => <tr key={r.label}><td>{r.label}</td><td>{r.keys.map((k) => <kbd key={k}>{k}</kbd>)}</td></tr>)}</tbody></table>
+      </Dialog>
+      <Dialog title="About Lumos" open={dialog === "about"} close={() => setDialog("")}>
+        <p>Lumos makes parametric, 3D-printable lamps as exact CAD (STEP) and print meshes (STL, 3MF). Holder mounts are sized from the hardware you measure.</p>
+        <p className="muted">Mouse: left-drag orbits, right-drag pans, wheel zooms. Click a part to select it.</p>
+      </Dialog>
     </div>
   );
 }

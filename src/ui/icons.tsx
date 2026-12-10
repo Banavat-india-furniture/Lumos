@@ -18,11 +18,38 @@ const paths: Record<string, string> = {
   warn: "M12 4 2.5 20h19zM12 10v4.5M12 17.5v.5",
   zip: "M6 3h9l4 4v14H6zM15 3v4h4M11 7h2M11 10h2M11 13h2M10.5 16h3v3h-3z",
   chevron: "M9 6l6 6-6 6",
+  scene: "M4 6h16M4 12h16M4 18h16M2 6h.01M2 12h.01M2 18h.01",
+  measure: "M3 17 17 3l4 4L7 21zM7 13l2 2M10 10l2 2M13 7l2 2",
+  slice: "M4 12h16M7 4h10v5H7zM7 15h10v5H7z",
+  section: "M12 3v18M5 6c0-1.7 3-3 7-3M5 18c0 1.7 3 3 7 3M5 6v12",
+  bulb: "M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.3 1 2.1h5c0-.8.4-1.6 1-2.1A6 6 0 0 0 12 3Z",
+  move: "M12 3v18M3 12h18M12 3 9.5 5.5M12 3l2.5 2.5M12 21l-2.5-2.5M12 21l2.5-2.5M3 12l2.5-2.5M3 12l2.5 2.5M21 12l-2.5-2.5M21 12l-2.5 2.5",
+  rotate: "M20 12a8 8 0 1 1-2.3-5.7M20 4v4h-4",
+  select: "M5 3l12 8-5.5 1.5L9 18z",
+  eye: "M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12ZM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z",
+  eyeOff: "M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4M6.6 6.6C3.8 8.4 2 12 2 12s3.6 7 10 7c1.7 0 3.2-.5 4.5-1.2",
+  plus: "M12 5v14M5 12h14",
+  copy: "M8 8h12v12H8zM4 16V4h12",
+  trash: "M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3",
+  undo: "M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3",
+  redo: "M15 14l5-5-5-5M20 9H9a5 5 0 0 0 0 10h3",
+  camera: "M3 8h4l2-3h6l2 3h4v12H3zM12 10a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7Z",
+  close: "M6 6l12 12M18 6 6 18",
+  download: "M12 4v11M7 10l5 5 5-5M5 20h14",
+  base: "M5 20h14M7 20l1.5-8h7L17 20M10 12V8h4v4",
+  form: "M8 3c-3 5-3 13 0 18M16 3c3 5 3 13 0 18M8 3h8M8 21h8",
+  tiers: "M6 4h12l-2 5H8zM5 9h14l-2 5H7zM4 14h16l-2 6H6z",
+  relief: "M4 4h16v16H4zM8 8h.01M12 8h.01M16 8h.01M8 12h.01M12 12h.01M16 12h.01M8 16h.01M12 16h.01M16 16h.01",
+  pattern: "M4 4h16v16H4zM9 9a1.5 1.5 0 1 0 0 .01M15 9a1.5 1.5 0 1 0 0 .01M9 15a1.5 1.5 0 1 0 0 .01M15 15a1.5 1.5 0 1 0 0 .01",
+  legs: "M6 4h12M8 4 5 20M16 4l3 16M12 4v16",
+  settings: "M4 7h10M18 7h2M4 17h4M12 17h8M14 5v4M8 15v4",
+  folder: "M3 6h6l2 2h10v11H3z",
+  save: "M5 3h11l3 3v15H5zM8 3v5h7V3M8 14h8v7H8z",
 };
 
 export type IconName = keyof typeof paths;
 
-export function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
+export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
   return (
     <svg className="icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       <path d={paths[name]} />

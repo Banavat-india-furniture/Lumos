@@ -37,9 +37,13 @@ Catalogue (`src/catalogue/`): all 72 Lumonex 2026 designs (LX-01 to LX-72) are p
 - Every value stays editable afterwards.
 - Fit-critical diameters (mount opening, hub) never shrink below their M size.
 
-UI (`src/ui/`, `src/style.css`): the 3D view always sits in the middle.
-- **Panels.** In landscape there is a design panel on the left (Catalogue, Shape, Hardware, Import) and an output panel on the right (Export, Colours, Checks). In portrait the same panels sit above and below the view.
-- **Resizing.** Drag a panel edge, or use the arrow keys on the focused edge. Double-click the edge, or tap the active tab, to collapse a panel to its tabs. Sizes are kept per orientation, and the 3D view always keeps at least 35 %.
-- **Theme.** Dark and light themes. The default follows the device; the sun/moon button switches it.
-- **Progressive disclosure.** Advanced setting groups start collapsed. A dot marks a group that differs from its defaults. Long option names stay short, with a hint underneath.
+UI (`src/ui/`, `src/scene/`, `src/style.css`): a compact, Blender-style layout. It opens in dark mode; a light theme is under View.
+- **Menu bar.** File, Edit, View, Add, Tools and Help. Every command shows its shortcut; Help → Keyboard shortcuts (`?`) lists them all.
+- **Scene.** A project holds several lamps. The Scene tab is the outliner: add, duplicate, delete, hide, rename and place lamps. Move (`G`) and Rotate (`R`) give a gizmo in the view. Only the active lamp rebuilds while you drag a slider; the others keep their last build.
+- **Undo / redo.** `Ctrl+Z` / `Ctrl+Shift+Z`, 100 steps; one slider drag is one step.
+- **Project files.** File → Save (`Ctrl+S`) writes a `.lumos` file with the lamps and hardware sizes. Opening one checks it: unknown lamp types are dropped, every value is clamped to its range, and files over 2 MB or 50 lamps are refused. The session also autosaves in the browser.
+- **View.** 55 mm lens by default (Edit → Camera settings: lens, perspective/orthographic, clip range). Shading is Solid, X-ray or Wireframe (`Z`). Shades and other light-passing parts show at 50 % opacity (Edit → Display settings).
+- **Tools.** Measure (`M`): click two points; Shift snaps to a corner. Section (`Shift+S`): a vertical cut through the active lamp, with angle and offset. Slice (`S`): a vertical slider on the right cuts the selected part at any height, with the layer number at 0.2 mm. Light bulbs (`L`): a lit bulb and a warm light in each lamp.
+- **Panels.** One column on each side, with icon tabs on top: Scene, Catalogue, Shape, Hardware, Import on the left; Export, Colours, Checks on the right. In portrait they sit above and below the view. Drag an edge to resize; tap the active tab, or press `T` / `N`, to collapse a panel.
+- **Progressive disclosure.** Setting groups start collapsed except the first. A dot marks a group that differs from its defaults.
 - **Audit.** The layout was checked with a Playwright audit at desktop, tablet and phone sizes in both orientations. It checks for clipped text (including dropdown options), overlaps, off-screen controls, and how much of the screen the view gets.

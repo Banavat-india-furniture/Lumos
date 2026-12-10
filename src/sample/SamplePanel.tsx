@@ -71,7 +71,6 @@ export function SamplePanel({ file, setFile, meshStep, apply, setOverlay }: Prop
 
   return (
     <section className="sample stack">
-      <h2>Sample lamp</h2>
       <small>Load a sample shade (STL, 3MF or STEP) or drop it on the 3D view. Lumos measures it and fits the shade settings.</small>
       <label className="file-pick">
         <input type="file" accept=".stl,.3mf,.step,.stp" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />

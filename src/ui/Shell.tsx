@@ -3,7 +3,7 @@ import { Icon, type IconName } from "./icons";
 
 export type Side = "a" | "b"; // a = left (landscape) / top (portrait); b = right / bottom
 type Sizes = { a: number; b: number; ca: boolean; cb: boolean };
-const KEY = "lumos.ui.v1";
+const KEY = "lumos.ui.v2"; // v2: compact panels (v1 sizes were for the roomy Phase-9 layout)
 const portraitQuery = matchMedia("(orientation: portrait)");
 
 function usePortrait() {
@@ -20,14 +20,14 @@ const span = (portrait: boolean) => (portrait ? innerHeight : innerWidth);
 const defaults = (portrait: boolean): Sizes => {
   const s = span(portrait);
   return portrait
-    ? { a: Math.round(s * 0.4), b: Math.round(s * 0.22), ca: false, cb: false }
-    : { a: Math.round(Math.min(420, Math.max(340, s * 0.28))), b: Math.round(Math.min(320, Math.max(220, s * 0.2))), ca: false, cb: false };
+    ? { a: Math.round(s * 0.36), b: Math.round(s * 0.2), ca: false, cb: false }
+    : { a: Math.round(Math.min(320, Math.max(260, s * 0.18))), b: Math.round(Math.min(300, Math.max(230, s * 0.15))), ca: false, cb: false };
 };
 
 /** Keep each panel between its tab bar + some content and 45 % of the screen, and the 3D view ≥ 35 %. */
 function clamp(z: Sizes, portrait: boolean): Sizes {
-  // landscape design panel: 340 px keeps option texts such as "LED module (round board)" whole beside the tab rail
-  const s = span(portrait), minA = portrait ? 150 : 340, minB = portrait ? 150 : 220, max = s * 0.45;
+  // landscape: 240 px keeps option texts such as "LED module (round board)" whole at the compact 12 px type
+  const s = span(portrait), minA = portrait ? 120 : 240, minB = portrait ? 110 : 210, max = s * 0.45;
   let a = Math.min(max, Math.max(minA, z.a)), b = Math.min(max, Math.max(minB, z.b));
   const room = s * 0.65 - (z.ca ? 0 : a) - (z.cb ? 0 : b);
   if (room < 0) { const k = (s * 0.65) / ((z.ca ? 0 : a) + (z.cb ? 0 : b)); a *= z.ca ? 1 : k; b *= z.cb ? 1 : k; } // tiny screens: shrink both, the view wins
@@ -44,7 +44,8 @@ export function usePanelSizes() {
   useEffect(() => { try { localStorage.setItem(KEY, JSON.stringify(all)); } catch { /* storage off */ } }, [all]);
   const sizes = clamp(all[o] ?? defaults(portrait), portrait);
   const set = (z: Partial<Sizes>) => setAll((m) => ({ ...m, [o]: clamp({ ...sizes, ...z }, portrait) }));
-  return { portrait, sizes, set };
+  const reset = () => setAll((m) => ({ ...m, [o]: defaults(portrait) }));
+  return { portrait, sizes, set, reset };
 }
 
 export type Tab = { id: string; label: string; icon: IconName; badge?: number };
@@ -52,9 +53,9 @@ export type Tab = { id: string; label: string; icon: IconName; badge?: number };
 /** One side panel: tab bar, content, and a drag handle on the edge that faces the 3D view. */
 export function Panel(props: {
   side: Side; portrait: boolean; tabs: Tab[]; active: string; setActive: (id: string) => void;
-  size: number; collapsed: boolean; resize: (px: number) => void; toggle: () => void; header?: ReactNode; children: ReactNode;
+  size: number; collapsed: boolean; resize: (px: number) => void; toggle: () => void; children: ReactNode;
 }) {
-  const { side, portrait, tabs, active, setActive, size, collapsed, resize, toggle, header, children } = props;
+  const { side, portrait, tabs, active, setActive, size, collapsed, resize, toggle, children } = props;
   const drag = useRef<{ at: number; size: number } | null>(null);
   // Growing direction: panel A grows right / down, panel B grows left / up.
   const sign = side === "a" ? 1 : -1;
@@ -74,17 +75,17 @@ export function Panel(props: {
   };
   return (
     <aside className={`panel panel-${side}${collapsed ? " collapsed" : ""}`} aria-label={side === "a" ? "Design tools" : "Output"}>
-      {header}
-      <div className="tabs" role="tablist" aria-orientation={portrait ? "horizontal" : "vertical"}>
+      <div className="tabs" role="tablist" aria-orientation={collapsed && !portrait ? "vertical" : "horizontal"}>
         {tabs.map((t, i) => (
           <button key={t.id} data-tab={t.id} role="tab" id={`tab-${t.id}`} aria-controls={`pane-${side}`} aria-selected={t.id === active && !collapsed}
             tabIndex={t.id === active ? 0 : -1} title={t.label} aria-label={t.label}
             onClick={() => { if (t.id === active && !collapsed) toggle(); else { setActive(t.id); if (collapsed) toggle(); } }} onKeyDown={(e) => tabKey(e, i)}>
             <Icon name={t.icon} />
-            <span className="tab-label">{t.label}</span>
+            <span className="tab-label sr">{t.label}</span>
             {!!t.badge && <span className="badge">{t.badge}</span>}
           </button>
         ))}
+        {!collapsed && <span className="tab-title" aria-hidden="true">{tabs.find((t) => t.id === active)?.label}</span>}
       </div>
       {!collapsed && <div className="pane" role="tabpanel" id={`pane-${side}`} aria-labelledby={`tab-${active}`}>{children}</div>}
       <div className="handle" role="separator" tabIndex={0} aria-orientation={portrait ? "horizontal" : "vertical"} aria-valuenow={collapsed ? 0 : size}
