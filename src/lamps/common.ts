@@ -3,7 +3,7 @@ import type { MeshPart, Part, Vec3 } from "./types";
 import { applyFit, fit, fitRadius } from "../hardware/features";
 import type { FitCtx } from "../hardware/library";
 import { COUPLER_H, COUPLER_WALL, couplerRadius, innerRadius, shadePieces, shadeRadius, bulgeShapeOptions, patternOptions, reliefOptions, shadeBottomMinR, shadeExtent, shadeOptions, SIDES, sidesOptions, tierShapeOptions, waveOptions, type ShadeParams } from "../shapes/shade";
-import { loft, postRing, revolveRZ, shadeLoft, spider } from "../shapes/solids";
+import { loft, postRing, revolveRZ, shadeLoft } from "../shapes/solids";
 import type { Param, Params } from "./types";
 import { FILAMENTS } from "../catalogue/filaments";
 
@@ -73,7 +73,8 @@ export const shadeParams: Param[] = [
   ...formTools(shadeKey, "Shade", ["Spider-end band", "Open-end collar"], { footD: 150, neckD: 120, collarD: 80 }),
   { group: "Shade mount", key: "shadeMount", label: "Connection", min: 0, max: 3, step: 1, default: 0, options: MOUNTS },
   { group: "Shade mount", key: "shadeArms", label: "Arms / posts", min: 2, max: 8, step: 1, default: 3, show: (p) => p.shadeMount === 0 || p.shadeMount === 2 },
-  { group: "Shade mount", key: "shadeFloorT", label: "Shade floor", min: 1, max: 4, step: 0.1, default: 1.6, unit: "mm", show: (p) => p.shadeMount !== 3 },
+  { group: "Shade mount", key: "shadeFloorT", label: "Shade floor", min: 1, max: 4, step: 0.1, default: 1.6, unit: "mm", show: (p) => p.shadeMount === 1 || p.shadeMount === 2 },
+  { group: "Shade mount", key: "spiderT", label: "Spider thickness", min: 2, max: 10, step: 0.1, default: 4, unit: "mm", show: (p) => !p.shadeMount },
   { group: "Shade mount", key: "cupH", label: "Cup height", min: 4, max: 40, step: 1, default: 12, unit: "mm", show: (p) => p.shadeMount === 3 },
   { group: "Shade pattern", key: "pattern", label: "Holes", min: 0, max: 4, step: 1, default: 0, options: patternOptions },
   { group: "Shade pattern", key: "patCols", label: "Columns around", min: 6, max: 72, step: 1, default: 24, show: (p) => p.pattern > 0 },
@@ -109,10 +110,11 @@ export const baseFormOf = (p: Params): ShadeParams => ({
 });
 
 /** Cable from the holder seat down the axis to the floor, out through the arch at +x. */
-export const floorWire = (seat: Vec3, outR: number): Vec3[] => [seat, [0, 0, 3], [outR + 100, 0, 3]];
+export const floorWire = (seat: Vec3, outR: number): Vec3[] => [seat, [seat[0], seat[1], 3], [seat[0] + outR + 100, seat[1], 3]];
+/** Plug cord past the base, and the slack left in a ceiling or wall box. */
+export const PLUG_LEAD = 1800, BOX_SLACK = 150;
 
-export const SPIDER_H = 8;
-const HUB_H = 4, WASHER_T = 3, CUP_T = 3, POST = 3;
+const WASHER_T = 3, CUP_T = 3, POST = 3;
 
 /** Ring radius of the spider (and the most a ring or washer may have) at the shade's spider end. */
 export const spiderRingR = (p: Params, ctx: FitCtx) => shadeBottomMinR(shadeOf(p)) - p.shadeWall - ctx.printer.holeComp / 2 - 0.2;
@@ -123,13 +125,13 @@ export const clampHoleR = (ctx: FitCtx) => (ctx.holder.dims.skirt > 0 ? fitRadiu
 const clampHole = (s: Shape3D, ctx: FitCtx, t: number) => (ctx.holder.dims.skirt > 0 ? applyFit(s, fit(ringCtx(ctx), t)) : s.cut(makeCylinder(clampHoleR(ctx), t + 2, [0, 0, -1])));
 
 const mountKind = (p: Params) => p.shadeMount ?? 0;
-const floorT = (p: Params) => p.shadeFloorT ?? 1.6;
+const floorT = (p: Params) => (mountKind(p) === 0 ? p.spiderT ?? 4 : p.shadeFloorT ?? 1.6);
 const postR = (ctx: FitCtx) => clampHoleR(ctx) + 4;
 /** Hole in the shade's floor: the spider ring, the holder, or the posts' circle carry it. */
 const floorHoleR = (p: Params, ctx: FitCtx) => [spiderRingR(p, ctx) - 3, clampHoleR(ctx), postR(ctx) + POST / 2 + 0.3][mountKind(p)];
 const washerR = (p: Params, ctx: FitCtx) => floorHoleR(p, ctx) + 6;
 /** How far the shade's spider end sits from the mount anchor (along the shade's axis, towards its open end). */
-const mountShift = (p: Params, pendant: boolean) => (pendant ? [floorT(p), 0, floorT(p), -CUP_T] : [SPIDER_H, 0, WASHER_T, CUP_T])[mountKind(p)];
+const mountShift = (p: Params, pendant: boolean) => (pendant ? [0, 0, floorT(p), -CUP_T] : [0, 0, WASHER_T, CUP_T])[mountKind(p)];
 function cupInnerR(p: Params) {
   const R = shadeRadius(shadeOf(p));
   let m = 0;
@@ -137,20 +139,12 @@ function cupInnerR(p: Params) {
   return m + 0.2;
 }
 
-/** Spider: hub clamped by the holder's shade ring (or slipped over the body when the holder has no skirt). */
-export function makeSpider(p: Params, ctx: FitCtx): Shape3D {
-  const ringR = spiderRingR(p, ctx), hubR = clampHoleR(ctx) + 5;
-  if (ringR - 3 < hubR + 2) throw new Error(`Shade spider end needs to be at least ${Math.ceil(2 * (hubR + 5 + 3))} mm for ${ctx.holder.label}`);
-  return clampHole(spider(hubR, ringR, SPIDER_H, HUB_H, p.shadeArms ?? 3), ctx, HUB_H);
-}
-
 /**
- * The exact part that holds the shade on the holder, anchored at `A` (where the holder clamps it).
- * Upright lamps rest the shade's floor on it; pendants (`pendant`) hang the shade from it.
+ * The separate part that holds the shade on the holder, anchored at `A` (where the holder clamps it), if any:
+ * the spider prints as part of the shade, the ring and cup are their own parts.
  */
 export function mountParts(p: Params, ctx: FitCtx, A: Vec3, pendant: boolean): Part[] {
   const k = mountKind(p);
-  if (k === 0) return [{ name: "spider", shape: makeSpider(p, ctx), pose: { at: A, flip: pendant } }];
   if (k === 2) {
     const o = washerR(p, ctx);
     if (o > spiderRingR(p, ctx)) throw new Error(`Shade spider end needs to be at least ${Math.ceil(2 * (o + p.shadeWall + 0.5))} mm for the post ring on ${ctx.holder.label}`);
@@ -166,7 +160,6 @@ export function mountParts(p: Params, ctx: FitCtx, A: Vec3, pendant: boolean): P
 
 export function mountSize(p: Params, ctx: FitCtx): Record<string, Vec3> {
   const k = mountKind(p);
-  if (k === 0) { const r = spiderRingR(p, ctx); return { spider: [2 * r, 2 * r, SPIDER_H] }; }
   if (k === 2) { const o = washerR(p, ctx); return { ring: [2 * o, 2 * o, WASHER_T + floorT(p) + 2] }; }
   if (k === 3) { const o = cupInnerR(p) + 2; return { cup: [2 * o, 2 * o, CUP_T + p.cupH] }; }
   return {};
@@ -174,7 +167,9 @@ export function mountSize(p: Params, ctx: FitCtx): Record<string, Vec3> {
 
 /** The printed shade (sections no taller than the printer, couplers between) placed on its mount at `A`. */
 export function shadeParts(p: Params, ctx: FitCtx, A: Vec3, pendant: boolean): MeshPart[] {
-  const sh = mountShift(p, pendant), floor = mountKind(p) === 3 ? undefined : { t: floorT(p), holeR: floorHoleR(p, ctx) };
+  const k = mountKind(p), sh = mountShift(p, pendant);
+  const spider = k === 0 ? { hubR: clampHoleR(ctx) + 5, holeR: clampHoleR(ctx), arms: p.shadeArms ?? 3 } : undefined;
+  const floor = k === 3 ? undefined : { t: floorT(p), holeR: floorHoleR(p, ctx), spider };
   return shadePieces(shadeOf(p), floor, ctx.printer.bed[2]).map(({ name, mesh, z0 }) => ({
     name, mesh, pose: pendant ? { at: [A[0], A[1], A[2] + sh - z0], flip: true } : { at: [A[0], A[1], A[2] + sh + z0] },
   }));

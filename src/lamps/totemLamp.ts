@@ -1,10 +1,10 @@
 import { drawCircle, drawPolysides, makeCylinder, type Shape3D } from "replicad";
-import { applyFit, fit, fitHeight } from "../hardware/features";
+import { applyFit, fit, fitHeight, fitHoleR } from "../hardware/features";
 import type { FitCtx } from "../hardware/library";
-import { clearance, JOINT_L, sleeve, sleeveWall } from "../shapes/joint";
+import { clearance, JOINT_L, sleeve, sleeveWall, teardrop } from "../shapes/joint";
 import { hollowBody } from "../shapes/solids";
 import type { LampType, Params, Part, Vec3 } from "./types";
-import { floorWire } from "./common";
+import { floorWire, PLUG_LEAD } from "./common";
 
 const CAP_T = 3, PLUG_L = 8;
 const segments = (p: Params, ctx: FitCtx) => {
@@ -45,8 +45,8 @@ export const totemLamp: LampType = {
     const rb = p.baseD / 2;
     if (rb - p.baseWall < f.radius + 1) throw new Error(`Base Ø must be at least ${Math.ceil(2 * (f.radius + p.baseWall + 1))} mm`);
 
-    let base = applyFit(hollowBody(rb, rb, p.baseH, p.baseWall, p.basePlate), f, [0, 0, p.baseH - p.basePlate]).fuse(sleeve(bR, p.baseH, ctx));
-    base = base.cut(makeCylinder(4 + ctx.printer.holeComp / 2, rb + 10, [0, 0, 3], [1, 0, 0]));
+    let base = applyFit(hollowBody(rb, rb, p.baseH, p.baseWall, p.basePlate, fitHoleR(ctx)), f, [0, 0, p.baseH - p.basePlate]).fuse(sleeve(bR, p.baseH, ctx));
+    base = base.cut(teardrop(4 + ctx.printer.holeComp / 2, rb + 10).translate([0, 0, 3])); // cable exit
 
     const { n, L } = segments(p, ctx), tw = p.twist / n;
     const pieces: Part[] = Array.from({ length: n }, (_, i) => {
@@ -62,7 +62,7 @@ export const totemLamp: LampType = {
       { name: "cap", shape: cap, pose: { at: [0, 0, p.baseH + p.colH + CAP_T], flip: true } },
     ];
   },
-  assembly: (p) => { const seat: Vec3 = [0, 0, p.baseH]; return { seat, dir: [0, 0, 1], wire: floorWire(seat, p.baseD / 2) }; },
+  assembly: (p) => { const seat: Vec3 = [0, 0, p.baseH]; return { seat, dir: [0, 0, 1], wire: floorWire(seat, p.baseD / 2), lead: PLUG_LEAD }; },
   size: (p, ctx) => {
     const { n, L } = segments(p, ctx);
     const s: Record<string, [number, number, number]> = { base: [p.baseD, p.baseD, p.baseH + Math.max(JOINT_L, fitHeight(ctx))], cap: [p.colD, p.colD, CAP_T + PLUG_L] };

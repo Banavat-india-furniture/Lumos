@@ -9,6 +9,7 @@ import { toSTL } from "../export/stl";
 import { lampTypes } from "../lamps";
 import { defaults, type LampType, type Params } from "../lamps/types";
 import { to3MF } from "../export/threemf";
+import { MIN_OVERHANG_AREA, overhangs } from "./printability";
 import { HOLDERS, PRINTERS, defaultCtx, type FitCtx } from "../hardware/library";
 
 beforeAll(async () => setOC((await opencascade()) as never), 60_000);
@@ -130,10 +131,11 @@ test("too-deep ribs give a readable error", () => {
   expect(() => shadeMesh({ ...shade, bottomD: 60, topD: 60, bulge: -25, ribDepth: 10 })).toThrow(/too deep/);
 });
 
-test("joint sleeve: outer = bore − (hole comp / 2 + 0.1), exact volume", async () => {
-  const { sleeve } = await import("../shapes/joint");
-  const ctx = defaultCtx(), ro = 13 - (0.2 / 2 + 0.1), ri = ro - 1.6;
-  expect(measureVolume(sleeve(13, 0, ctx))).toBeCloseTo(Math.PI * (ro * ro - ri * ri) * 12, 1);
+test("joint sleeve: outer = bore − (hole comp / 2 + 0.1), exact volume, on a printable cone shelf", async () => {
+  const { sleeve, SLOPE } = await import("../shapes/joint");
+  const ctx = defaultCtx(), ro = 13 - (0.2 / 2 + 0.1), ri = ro - 1.6, rw = 13.5;
+  const shelf = 2 * Math.PI * ((ri + 2 * rw) / 3) * (0.5 * (rw - ri) * ((rw - ri) / SLOPE)); // Pappus: triangle ring under the sleeve
+  expect(measureVolume(sleeve(13, 0, ctx))).toBeCloseTo(Math.PI * (ro * ro - ri * ri) * 12 + shelf, 1);
 });
 
 test("floor-lamp stem pieces each fit the printer's max height", () => {
@@ -201,7 +203,7 @@ const table = () => lampTypes.find((x) => x.id === "table-lamp")!;
 test("formed base: textured shell mesh + exact mount insert that slips into it", async () => {
   const t = table(), p = { ...defaults(t), baseStyle: 1, baseRibs: 30, baseRibDepth: 2, baseWave: 1, baseBulge: 20, baseBulgeShape: 1, baseFootH: 6, baseFootD: 150 };
   const parts = buildLamp(t.id, p, defaultCtx());
-  expect(parts.map((x) => x.name)).toEqual(["insert", "spider"]);
+  expect(parts.map((x) => x.name)).toEqual(["insert"]);
   for (const x of parts) expect(watertight(x.triangles, x.vertices)).toBe(true);
   const [shell] = exportMeshParts(t.id, p, defaultCtx());
   expect(shell.name).toBe("base");
@@ -216,10 +218,10 @@ test("formed base: textured shell mesh + exact mount insert that slips into it",
 test("tripod base: hub with angled sockets and printed legs whose tops sit in the sockets", () => {
   const t = table(), p = { ...defaults(t), baseStyle: 2 };
   const parts = buildLamp(t.id, p, defaultCtx());
-  expect(parts.map((x) => x.name)).toEqual(["hub", "spider", "leg-1", "leg-2", "leg-3"]);
+  expect(parts.map((x) => x.name)).toEqual(["hub", "leg-1", "leg-2", "leg-3"]);
   for (const x of parts) expect(watertight(x.triangles, x.vertices)).toBe(true);
   const dowels = buildLamp(t.id, { ...p, legKind: 1, legs: 4 }, defaultCtx());
-  expect(dowels.map((x) => x.name)).toEqual(["hub", "spider"]);
+  expect(dowels.map((x) => x.name)).toEqual(["hub"]);
   expect(t.warn!({ ...p, legKind: 1 }, defaultCtx()).some((w) => /Cut 3 dowels/.test(w))).toBe(true);
 }, 60_000);
 
@@ -229,13 +231,13 @@ test("bulb check warns when the shade hugs the bulb or the open end is too small
   expect(t.warn!({ ...defaults(t), shadeEndD: 70, shadeOpenD: 50, bulge: 0 }, defaultCtx()).length).toBe(2);
 });
 
-test("sunk holder: insert becomes a cup and the spider drops by the recess", () => {
+test("sunk holder: insert becomes a cup and the shade drops by the recess", () => {
   const t = table(), p = { ...defaults(t), baseStyle: 1, baseTopD: 70, baseRecess: 30 };
-  const [ins, sp] = buildLamp(t.id, p, defaultCtx());
+  const [ins] = buildLamp(t.id, p, defaultCtx());
   expect(watertight(ins.triangles, ins.vertices)).toBe(true);
   expect(ins.bbox[1][2] - ins.bbox[0][2]).toBeCloseTo(30 + 5, 1);
-  const [, sp0] = buildLamp(t.id, { ...p, baseRecess: 0 }, defaultCtx());
-  expect(sp0.pose!.at![2] - sp.pose!.at![2]).toBeCloseTo(30);
+  const z = (q: Params) => t.meshParts!(q, defaultCtx()).find((m) => m.name === "shade")!.pose!.at![2];
+  expect(z({ ...p, baseRecess: 0 }) - z(p)).toBeCloseTo(30);
   expect(() => buildLamp(t.id, { ...p, baseTopD: 50 }, defaultCtx())).toThrow(/at least/);
 }, 60_000);
 
@@ -281,11 +283,18 @@ test.each(shaded.flatMap((id) => ["E27", "GU10"].flatMap((h) => [0, 1, 2, 3].map
     const ctx: FitCtx = { ...defaultCtx(), holder, mount: holder.mounts[0] };
     const p = { ...defaults(t), shadeMount: mount, shadeArms: 5, ...(h === "GU10" ? { shadeEndD: 200 } : {}) };
     const names = buildLamp(id, p, ctx).map((q) => q.name);
-    const want = ["spider", null, "ring", "cup"][mount];
+    const want = [null, null, "ring", "cup"][mount];
     for (const n of ["spider", "ring", "cup"]) expect(names.includes(n), n).toBe(n === want);
     expect(Object.keys(t.size!(p, ctx)).filter((n) => ["spider", "ring", "cup"].includes(n))).toEqual(want ? [want] : []);
     const sh = t.meshParts!(p, ctx).find((m) => m.name === "shade")!;
     expect(watertight(sh.mesh.triangles, sh.mesh.vertices)).toBe(true);
+    if (mount === 0) { // spider printed with the shade: its hub hole is the holder's clamp hole, on the bed layer
+      const v = sh.mesh.vertices;
+      let rmin = Infinity, zmax = 0;
+      for (let i = 0; i < v.length; i += 3) { const r = Math.hypot(v[i], v[i + 1]); if (r < rmin) { rmin = r; zmax = v[i + 2]; } }
+      expect(rmin).toBeCloseTo(clampHoleR(ctx), 3);
+      expect(zmax).toBeLessThanOrEqual(4);
+    }
     if (mount === 1) {
       const v = sh.mesh.vertices;
       let rmin = Infinity;
@@ -299,7 +308,7 @@ test.each(shaded.flatMap((id) => ["E27", "GU10"].flatMap((h) => [0, 1, 2, 3].map
 test.each(lampTypes.filter((t) => t.assembly).map((t) => t.id))("%s: holder seat, axis and wire are finite", (id) => {
   const t = lampTypes.find((x) => x.id === id)!;
   for (const p of variants(t)) {
-    const a = t.assembly!(p, defaultCtx());
+    const a = t.assembly!(p, defaultCtx())!;
     for (const v of [a.seat, a.dir, ...a.wire]) expect(v.every(Number.isFinite), JSON.stringify(v)).toBe(true);
     expect(Math.hypot(...a.dir)).toBeCloseTo(1, 6);
   }
@@ -307,9 +316,28 @@ test.each(lampTypes.filter((t) => t.assembly).map((t) => t.id))("%s: holder seat
 
 test("pendant preview keeps the canopy right above the holder, whatever the cable drop", () => {
   const t = lampTypes.find((x) => x.id === "hanging-lamp")!;
-  const ctx = defaultCtx(), p = { ...defaults(t), drop: 2000 };
+  const ctx = defaultCtx(), p: Params = { ...defaults(t), drop: 2000 };
   const top = buildLamp("hanging-lamp", p, ctx).find((q) => q.name === "canopy")!.pose!.at![2];
-  const holderTop = t.assembly!(p, ctx).seat[2];
+  const holderTop = t.assembly!(p, ctx)!.seat[2];
   expect(top - p.canopyH - holderTop).toBeGreaterThan(0); // canopy rim (flipped, rim lowest) clears the holder
   expect(top - p.canopyH - holderTop).toBeLessThanOrEqual(40);
 });
+
+// Every lamp prints without support: defaults on every holder and mount, and the main style variants.
+const styles: Record<string, Params[]> = {
+  "table-lamp": [{ baseStyle: 1 }, { baseStyle: 1, baseTopD: 70, baseRecess: 30 }, { baseStyle: 2 }, { baseStyle: 2, legKind: 1 }, { shadeMount: 1 }, { shadeMount: 2 }, { shadeMount: 3 }],
+  "wall-light": [{ coverStyle: 1 }, { outdoor: 1 }],
+  "hanging-lamp": [{ shadeMount: 2 }, { shadeMount: 3 }],
+};
+test.each(lampTypes.filter((t) => t.id !== "designer").map((t) => t.id))("%s prints without support", (id) => {
+  const t = lampTypes.find((x) => x.id === id)!;
+  const runs = [
+    ...HOLDERS.flatMap((h) => h.mounts.map((mount) => ({ ctx: { ...defaultCtx(), holder: h, mount } as FitCtx, v: (h.id === "GU10" ? { shadeEndD: 200 } : {}) as Params }))),
+    ...(styles[id] ?? []).map((v) => ({ ctx: defaultCtx(), v })),
+  ];
+  for (const { ctx, v } of runs) {
+    const p = { ...defaults(t), ...v };
+    const parts = [...buildLamp(id, p, ctx), ...(t.meshParts?.(p, ctx) ?? []).map((m) => ({ name: m.name, vertices: m.mesh.vertices, triangles: m.mesh.triangles }))];
+    for (const q of parts) expect(overhangs(q.vertices, q.triangles).area, `${q.name} ${ctx.holder.id} ${ctx.mount} ${JSON.stringify(v)}`).toBeLessThan(MIN_OVERHANG_AREA);
+  }
+}, 300_000);

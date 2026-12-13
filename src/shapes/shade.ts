@@ -1,3 +1,4 @@
+import { SLOPE } from "./print";
 // Decorative shade surface as a pure function: r(θ, z). Meshed directly in JS (instant), lofted to B-rep only for STEP export.
 export type ShadeParams = {
   height: number;
@@ -227,7 +228,14 @@ type Ring = { z: number; o: number[]; i: number[] };
 function shell(p: ShadeParams, notch?: Notch, cuts: number[] = []): { mesh: Mesh; rings: Ring[] } {
   const R = shadeRadius(p);
   const half = notch ? notch.w / 2 / Math.max(10, p.bottomD / 2) : 0; // angular half-width at the bottom radius
-  const z0 = (th: number) => { const a = Math.abs(Math.atan2(Math.sin(th), Math.cos(th))); return notch && a < half ? notch.h * Math.sqrt(1 - (a / half) ** 2) : 0; };
+  // Elliptic arch with a pointed crown: where the ellipse gets flatter than SLOPE allows, straight lines meet at the top.
+  const wx = (notch?.w ?? 0) / 2, nh = notch?.h ?? 0, ft = Math.atan(wx / (nh * SLOPE) || 0), xt = wx * Math.sin(ft), zt = nh * Math.cos(ft), apex = zt + xt / SLOPE || 1;
+  const z0 = (th: number) => {
+    const a = Math.abs(Math.atan2(Math.sin(th), Math.cos(th)));
+    if (!notch || a >= half) return 0;
+    const x = (a / half) * wx;
+    return (x >= xt ? nh * Math.sqrt(1 - (x / wx) ** 2) : zt + (xt - x) / SLOPE) * (nh / apex); // scaled: the tip stays at h
+  };
   const { nt } = resolution(p), zs = levels(p, resolution(p).nz, true, cuts), nz = zs.length - 1;
   const vertices: number[] = [];
   const triangles: number[] = [];
@@ -388,6 +396,15 @@ export function prism(nt: number, ro: (th: number, z: number) => number, ri: (th
   return { vertices, triangles };
 }
 
+/** Closed bar along +x from r0 to r1, `w` wide, z ∈ [0, t], turned `a` radians about z: a spider arm. */
+export function bar(r0: number, r1: number, w: number, t: number, a: number): Mesh {
+  const vertices: number[] = [], c = Math.cos(a), sn = Math.sin(a);
+  for (const z of [0, t]) for (const y of [-w / 2, w / 2]) for (const x of [r0, r1]) vertices.push(x * c - y * sn, x * sn + y * c, z);
+  // vertex k = x + 2y + 4z; faces wound outward
+  const triangles = [0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4, 2, 6, 7, 2, 7, 3, 0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5];
+  return { vertices, triangles };
+}
+
 const merge = (a: Mesh, b: Mesh): Mesh => {
   const n = a.vertices.length / 3;
   return { vertices: [...a.vertices, ...b.vertices], triangles: [...a.triangles, ...b.triangles.map((t) => t + n)] };
@@ -443,8 +460,12 @@ export function couplerRadius(p: ShadeParams, z: number) {
 /**
  * The shade as printed: sections no taller than `maxH` (couplers join them), and an optional floor at the spider end:
  * a ring `t` thick from the hole out to the middle of the wall, so it fuses with the wall when sliced.
+ * With `spider`, the floor is the spider's rim and a hub (clamped by the holder) hangs in the hole on `arms` bars:
+ * all of it prints flat on the bed as one piece with the shade.
  */
-export function shadePieces(p: ShadeParams, floor?: { t: number; holeR: number }, maxH = Infinity): Piece[] {
+export type Spider = { hubR: number; holeR: number; arms: number };
+export const ARM_W = 6;
+export function shadePieces(p: ShadeParams, floor?: { t: number; holeR: number; spider?: Spider }, maxH = Infinity): Piece[] {
   checkShade(p);
   let { mesh, rings } = perforated(p) ? perforatedShell(p, maxH) : shell(p, undefined, shadeCuts(p, maxH));
   const nt = resolution(p).nt;
@@ -452,6 +473,13 @@ export function shadePieces(p: ShadeParams, floor?: { t: number; holeR: number }
     const R = shadeRadius(p), ro = (th: number, z: number) => R(th, z) - p.wall / 2;
     for (let i = 0; i < 72; i++) if (ro((2 * Math.PI * i) / 72, 0) < floor.holeR + 1) throw new Error(`Shade spider end needs to be at least ${Math.ceil(2 * (floor.holeR + 1 + p.wall))} mm across for this holder`);
     mesh = merge(mesh, prism(nt, ro, () => floor.holeR, 0, floor.t));
+    const sp = floor.spider;
+    if (sp) {
+      if (sp.hubR + 2 > floor.holeR) throw new Error(`Shade spider end needs to be at least ${Math.ceil(2 * (sp.hubR + 5 + p.wall))} mm across for this holder`);
+      mesh = merge(mesh, prism(96, () => sp.hubR, () => sp.holeR, 0, floor.t));
+      // arms overlap hub and rim by 1 mm so the slicer fuses them
+      for (let k = 0; k < sp.arms; k++) mesh = merge(mesh, bar(sp.hubR - 1, floor.holeR + 1, ARM_W, floor.t, (2 * Math.PI * k) / sp.arms));
+    }
   }
   const secs = split(mesh, rings), many = secs.length > 1;
   const z0 = [0, ...rings.map((r) => r.z)];

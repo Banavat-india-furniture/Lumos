@@ -30,24 +30,33 @@ Form tools (`src/shapes/shade.ts`): every shade, and the formed table base, is `
 Table bases (`src/lamps/tableLamp.ts`):
 - **Plain:** exact CAD, as before.
 - **Formed:** a decorative mesh shell with a cable notch. An exact CAD mount insert slip-fits its top opening; the holder can be sunk into it.
-- **Tripod:** an exact CAD hub with angled sockets, plus printed legs or wooden dowels.
+- **Tripod:** an exact CAD hub with angled through-sockets (leg tops finish flush with the hub top), plus printed legs or wooden dowels.
 
 Shade mounts and printing (`src/lamps/common.ts`, `src/shapes/shade.ts`, `src/cad/printability.ts`):
 - **The shade prints as an open shell.** Its wall (Shade → Wall) is set in Lumos, in both vase mode and walled mode. Neither end is capped, so nothing prints over the mount.
 - **Connection** (Shade mount) is one of four:
-  - **Spider** with 2–8 arms. The shade's floor ledge rests on the spider's ring.
+  - **Spider** with 2–8 arms (thickness editable). It is part of the shade, not a separate print: the rim fuses to the wall and the hub and arms print flat on the bed as the shade's first layers. The holder's shade ring clamps the hub.
   - **Holder floor.** The shade's own floor has the holder hole, and the holder's shade ring clamps it.
   - **Ring with posts.** A washer with 2–8 posts that locate the floor's hole.
   - **Cup.** The shade's spider end sits in a cup on the holder.
 - **Any size.** Lengths can be typed past the slider's end, up to 10 m.
   - Shades taller than the printer's build volume (Hardware → Printer) are cut into sections. A coupler sleeve joins each pair of sections.
   - Floor-lamp stems and totem columns are cut to the same height.
+- **Every lamp prints without support** in the orientation it is exported in (a test checks each lamp type on every holder and mount):
+  - hollow bases and risers have a ~40° cone under the holder plate instead of a flat ceiling;
+  - horizontal holes (cable exits, cover screws, the sconce arm socket) are teardrops; screw pilots end in a point;
+  - joint sleeves sit on a cone shelf inside the tube below them;
+  - the floor-lamp base prints upside down (top face on the bed) with a socket for the first stem piece;
+  - the wall sconce prints as a flat bracket (plate and arm) plus an upright riser that slides onto the arm;
+  - the wall light's dome cover turns into a 45° cone near its front and ends in a flat disc on the bed;
+  - the canopy's nut pocket faces into the canopy.
 - **Checks** warn, and never block export:
-  - faces past 45° (also shown red in the view; toggle with `Shift+O`);
+  - faces past 45° (also shown red in the view; toggle with `Shift+O`). Flat ceilings up to 10 mm across count as bridges, and specks under 10 mm² are ignored;
   - walls under 0.6 mm;
   - parts bigger than the build volume.
 - **Assembly in the view.** The bulb holder shows in transparent yellow, built from the measured holder sizes, and the wire in transparent green, along its route through the lamp. Neither is printed or exported. Toggle both with `H`.
 - **Exploded view** (`E`, or the header button). Parts, holder and wire spread apart in stacking order: up for standing and hanging lamps, out from the wall for the wall light. Sliders, selection, section, slicer and export keep working while it is on.
+- **Parts list** (Output panel). Each printed part with its size and approximate PLA weight (printed solid), and the bought parts: holder, bulb, cable length (its path through the lamp plus the plug cord or box slack), plug and switch, screws and a terminal block.
 - **Compact pendant.** The hanging lamp's canopy is drawn just above the holder, so canopy and shade stay in view together. "Cable drop" is still the length of cable to cut.
 
 : all 72 Lumonex 2026 designs (LX-01 to LX-72) are presets in S/M/L/XL sizes, with filament preview colours.

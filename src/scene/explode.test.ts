@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { Euler, Vector3 } from "three";
-import { explode, poseCenter } from "./explode";
+import { explode, poseBox, poseCenter } from "./explode";
 import type { Vec3 } from "../lamps/types";
 
 const box: [number[], number[]] = [[0, 2, 4], [10, 6, 20]];
@@ -25,4 +25,8 @@ test("wall lamps spread out from the wall (−y); the part at the wall stays", (
   expect(o[0]).toEqual([0, 0, 0]);
   expect(o[1][1]).toBeLessThan(0);
   expect(explode([[1, 2, 3]])).toEqual([[0, 0, 0]]);
+});
+
+test("pose box holds every placed corner", () => {
+  expect(poseBox(box, { at: [0, 0, 100], flip: true })).toEqual([[0, -6, 80], [10, -2, 96]]);
 });

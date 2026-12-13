@@ -23,6 +23,15 @@ test("overhang: a ceiling (downward face above the bed) is flagged with its full
   expect(overhangs(v, t).area).toBeCloseTo(Math.PI * (30 * 30 - 10 * 10), -1);
 });
 
+test("overhang: a narrow flat ceiling is a bridge, a wide one is not", () => {
+  const ceiling = (ri: number, ro: number) => {
+    const raised = prism(256, () => ro, () => ri, 10, 15), floor = prism(256, () => 2, () => 1, 0, 1);
+    return overhangs([...floor.vertices, ...raised.vertices], [...floor.triangles, ...raised.triangles.map((i) => i + floor.vertices.length / 3)]).area;
+  };
+  expect(ceiling(26, 30)).toBe(0); // 4 mm ring: bridged
+  expect(ceiling(10, 30)).toBeGreaterThan(1000); // 20 mm: too wide
+});
+
 test("thin walls are listed, others are not", () => {
   const t = lampById("table-lamp"), p = { ...defaults(t), shadeWall: 0.5 };
   expect(thinWalls(t, p)).toHaveLength(1);

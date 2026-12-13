@@ -4,9 +4,12 @@ import type { Params, LampType } from "../lamps/types";
 export const MAX_OVERHANG = 45; // degrees from vertical
 export const MIN_WALL = 0.6; // mm
 const BED_SKIP = 0.4; // mm: faces this close to the part's lowest point lie on the bed
+export const MIN_OVERHANG_AREA = 10; // mm²: less is mesh noise where two printable slopes cross, not something to support
+export const MAX_BRIDGE = 10; // mm: a flat ceiling this narrow is bridged by the printer, wall to wall
 
 /**
  * Faces that point down more than MAX_OVERHANG from vertical, in print orientation (z up, part on the bed).
+ * Flat ceilings no wider than MAX_BRIDGE (nut pockets, slots, a notch top) are bridges, not overhangs.
  * Returns their area (mm²) and triangle indices (into `triangles`, one per face).
  */
 export function overhangs(v: ArrayLike<number>, t: ArrayLike<number>) {
@@ -22,7 +25,32 @@ export function overhangs(v: ArrayLike<number>, t: ArrayLike<number>) {
     const nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx, len = Math.hypot(nx, ny, nz);
     if (len > 0 && nz / len < lim) { faces.push(f / 3); area += len / 2; }
   }
-  return { area, faces };
+  return dropBridges(v, t, faces, area);
+}
+
+/** Group flat ceiling faces by height; a group whose width (≈ 4·area / perimeter: 2× a strip's width, a disc's Ø) fits MAX_BRIDGE is a bridge. */
+function dropBridges(v: ArrayLike<number>, t: ArrayLike<number>, faces: number[], area: number) {
+  const flat = Math.cos((2 * Math.PI) / 180), key = (i: number) => `${v[3 * i].toFixed(3)},${v[3 * i + 1].toFixed(3)}`;
+  const groups = new Map<string, { faces: number[]; area: number; edges: Map<string, number> }>();
+  for (const f of faces) {
+    const [a, b, c] = [t[3 * f], t[3 * f + 1], t[3 * f + 2]];
+    const ux = v[3 * b] - v[3 * a], uy = v[3 * b + 1] - v[3 * a + 1], uz = v[3 * b + 2] - v[3 * a + 2];
+    const wx = v[3 * c] - v[3 * a], wy = v[3 * c + 1] - v[3 * a + 1], wz = v[3 * c + 2] - v[3 * a + 2];
+    const nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx, len = Math.hypot(nx, ny, nz);
+    if (-nz / len < flat) continue;
+    const z = v[3 * a + 2].toFixed(2);
+    let g = groups.get(z);
+    if (!g) groups.set(z, (g = { faces: [], area: 0, edges: new Map() }));
+    g.faces.push(f); g.area += len / 2;
+    for (const [p, q] of [[a, b], [b, c], [c, a]]) { const e = [key(p), key(q)].sort().join("|"); g.edges.set(e, (g.edges.get(e) ?? 0) + 1); }
+  }
+  const drop = new Set<number>();
+  for (const g of groups.values()) {
+    let per = 0;
+    for (const [e, n] of g.edges) if (n === 1) { const [p, q] = e.split("|").map((s) => s.split(",").map(Number)); per += Math.hypot(p[0] - q[0], p[1] - q[1]); }
+    if (per > 0 && (4 * g.area) / per <= MAX_BRIDGE) { for (const f of g.faces) drop.add(f); area -= g.area; }
+  }
+  return drop.size ? { area: Math.max(0, area), faces: faces.filter((f) => !drop.has(f)) } : { area, faces };
 }
 
 /** Wall params (keys ending in "wall" / "Wall") thinner than MIN_WALL. */

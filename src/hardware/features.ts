@@ -1,5 +1,7 @@
 import { drawPolysides, makeCylinder, makeBaseBox, type Shape3D } from "replicad";
 import type { FitCtx } from "./library";
+import { revolveRZ } from "../shapes/solids";
+import { SLOPE } from "../shapes/joint";
 
 export type Fit = { add?: Shape3D; cut?: Shape3D; radius: number };
 
@@ -19,6 +21,15 @@ export function fitRadius({ holder: { dims: d }, mount, printer }: FitCtx): numb
   if (mount === "nipple") return (d.nutAF + c) / Math.sqrt(3);
   if (mount === "snap-cup") return (d.body - printer.interference) / 2 + wallOf({ printer } as FitCtx);
   return Math.max(d.boltCircle / 2 + BOSS_R, ((d.seat || d.cable) + c) / 2);
+}
+
+/** Radius of the hole a mount cuts through its plate (the nut pocket, for a nipple): a body's ceiling cone ends here. */
+export function fitHoleR({ holder: { dims: d }, mount, printer }: FitCtx): number {
+  const c = printer.holeComp;
+  if (mount === "shade-ring") return (d.skirt + c) / 2;
+  if (mount === "nipple") return (d.nutAF + c) / Math.sqrt(3);
+  if (mount === "snap-cup") return (d.cable + c) / 2;
+  return ((d.seat || d.cable) + c) / 2;
 }
 
 /** How far a mount stands above its plate (snap cup / bosses). */
@@ -58,7 +69,9 @@ export function fit(ctx: FitCtx, t: number): Fit {
     const a = (2 * Math.PI * i) / d.bossCount;
     const [x, y] = [r * Math.cos(a), r * Math.sin(a)];
     add = union(add, makeCylinder(BOSS_R, fitHeight(ctx), [x, y, t]));
-    cut = cut.fuse(makeCylinder((PILOT + c) / 2, 6 + t, [x, y, 1]));
+    const pr = (PILOT + c) / 2, zt = 6 + t;
+    // drill-point tip (a 0.3 mm flat keeps the mesh closed; a point on the axis does not)
+    cut = cut.fuse(revolveRZ([[0, 1], [pr, 1], [pr, zt - (pr - 0.3) / SLOPE], [0.3, zt], [0, zt]]).translate([x, y, 0]));
   }
   return { add, cut, radius };
 }

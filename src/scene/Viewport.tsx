@@ -6,7 +6,8 @@ import { look } from "../catalogue/filaments";
 import type { PreviewPart } from "../cad/build";
 import type { Assembly, Pose, Vec3 } from "../lamps/types";
 import type { Dims } from "../hardware/library";
-import { explode, poseCenter } from "./explode";
+import { explode, poseBox, poseCenter } from "./explode";
+import { meshVolume } from "./bom";
 import type { Lamp } from "./doc";
 
 export type Shown = PreviewPart & { scale: Vec3 };
@@ -35,13 +36,7 @@ function PartMesh({ part, colour, lampId, opacity, shading, selected, glow, clip
     if (part.normals) g.setAttribute("normal", new BufferAttribute(new Float32Array(part.normals), 3));
     else g.computeVertexNormals();
     // Signed volume: negative means the triangles face inward, so front and back swap for the cut-face trick.
-    const v = part.vertices, t = part.triangles;
-    let vol = 0;
-    for (let i = 0; i < t.length; i += 3) {
-      const [a, b, c] = [t[i] * 3, t[i + 1] * 3, t[i + 2] * 3];
-      vol += v[a] * (v[b + 1] * v[c + 2] - v[b + 2] * v[c + 1]) - v[a + 1] * (v[b] * v[c + 2] - v[b + 2] * v[c]) + v[a + 2] * (v[b] * v[c + 1] - v[b + 1] * v[c]);
-    }
-    g.userData.inward = vol < 0;
+    g.userData.inward = meshVolume(part.vertices, part.triangles) < 0;
     return g;
   }, [part.vertices, part.triangles, part.normals]);
   useEffect(() => () => geo.dispose(), [geo]);
@@ -114,17 +109,21 @@ function Wire({ pts }: { pts: Vec3[] }) {
   return <group>{pts.slice(1).map((b, i) => <Rod key={i} a={pts[i]} b={b} r={3} color={WIRE} opacity={0.5} />)}</group>;
 }
 
-/** One warm point light where the bulb sits: in front of the holder when the lamp knows its assembly, else from the spider pose, else in the middle of the translucent parts. */
+/** Exploded wire: each point moves with the part it runs through (the seat with the holder), so the wire still threads the parts. */
+function wirePts(wire: Vec3[], boxes: [Vec3, Vec3][], off: Vec3[], hold: Vec3): Vec3[] {
+  return wire.map((q, i) => {
+    const k = i === 0 ? -1 : boxes.findIndex(([lo, hi]) => q.every((v, j) => v >= lo[j] - 1 && v <= hi[j] + 1));
+    const o = k < 0 ? (i === 0 ? hold : [0, 0, 0]) : off[k];
+    return [q[0] + o[0], q[1] + o[1], q[2] + o[2]];
+  });
+}
+
+/** One warm point light where the bulb sits: in front of the holder when the lamp knows its assembly, else in the middle of the translucent parts. */
 function Bulb({ parts, bulb, fixed }: { parts: Shown[]; bulb: { d: number; l: number; len: number }; fixed?: Vec3 }) {
   const [at, setAt] = useState<Vec3 | null>(null);
   const self = useRef<Group>(null);
   useLayoutEffect(() => {
     if (fixed) return setAt(fixed);
-    const sp = parts.find((p) => p.name === "spider");
-    if (sp) {
-      const z0 = sp.pose?.at ?? [0, 0, 0], dir = sp.pose?.flip ? -1 : 1, off = 0.4 * bulb.len + bulb.l / 2;
-      return setAt([z0[0], z0[1], z0[2] + dir * off]);
-    }
     const g = self.current?.parent?.parent; // the lamp group (the holder group in between sits at 0 without an assembly)
     if (!g) return;
     g.updateWorldMatrix(true, true);
@@ -232,7 +231,8 @@ export function Viewport(p: ViewportProps) {
     const parts = partsOf(l), isActive = l.id === active;
     const asm = p.assemblyOf?.(l), L = p.dims.length || 40;
     // Exploded: parts and the holder (with its bulb and wire) spread apart in stacking order.
-    const centres = parts.map((q) => poseCenter([0, 1].map((k) => q.bbox[k].map((v, i) => v * q.scale[i])) as [number[], number[]], q.pose));
+    const scaled = parts.map((q) => [0, 1].map((k) => q.bbox[k].map((v, i) => v * q.scale[i])) as [number[], number[]]);
+    const centres = parts.map((q, k) => poseCenter(scaled[k], q.pose));
     if (asm) centres.push(along(asm.seat, asm.dir, L / 2));
     const off = p.exploded ? explode(centres) : null;
     const hwOff = (asm && off?.[parts.length]) || ([0, 0, 0] as Vec3);
@@ -246,9 +246,10 @@ export function Viewport(p: ViewportProps) {
             opacity={shadeOpacity} shading={shading} selected={isSel && !sliceOn} glow={bulbs && TRANSLUCENT.test(q.name)} clip={clip} fade={sliceOn && !isSel} oh={p.overhangOf?.(q)} onPick={pick(l.id)} /></group>;
         })}
         <group position={hwOff}>
-          {asm && p.hardware && !sliceOn && <><HolderGhost asm={asm} dims={p.dims} />{asm.wire.length > 1 && <Wire pts={asm.wire} />}</>}
+          {asm && p.hardware && !sliceOn && <HolderGhost asm={asm} dims={p.dims} />}
           {bulbs && !sliceOn && <Bulb parts={parts} bulb={bulb} fixed={bulbAt} />}
         </group>
+        {asm && p.hardware && !sliceOn && asm.wire.length > 1 && <Wire pts={off ? wirePts(asm.wire, parts.map((q, k) => poseBox(scaled[k], q.pose)), off, hwOff) : asm.wire} />}
         {isActive && extras}
       </>
     );

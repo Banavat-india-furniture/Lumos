@@ -1,23 +1,29 @@
 import { draw, makeCylinder, makeBaseBox, getOC, Face, assembleWire, makeSolid, type Shape3D } from "replicad";
 import { shadeRadius, surfaceGrid, type ShadeParams } from "./shade";
+import { SLOPE } from "./print";
+
 
 /** Revolve a closed (r, z) outline around the Z axis. */
 export function revolveRZ(pts: [number, number][]): Shape3D {
+  // drop repeated points (a cone that ends exactly at a wall): the sketcher can't draw a zero-length edge
+  pts = pts.filter((q, i) => { const n = pts[(i + 1) % pts.length]; return Math.hypot(q[0] - n[0], q[1] - n[1]) > 1e-6; });
   let pen = draw(pts[0]);
   for (const q of pts.slice(1)) pen = pen.lineTo(q);
   return pen.close().sketchOnPlane("XZ").revolve([0, 0, 1]) as Shape3D;
 }
 
-/** Hollow tapered body: open bottom, top plate of thickness `top`. z ∈ [0, h]. */
-export const hollowBody = (rBottom: number, rTop: number, h: number, wall: number, top: number) =>
-  revolveRZ([[rBottom - wall, 0], [rBottom, 0], [rTop, h], [0, h], [0, h - top], [rTop - wall, h - top]]);
-
-/** Spider: hub (holder goes through) + `arms` spokes + outer ring the shade's floor rests on. Ring z ∈ [0, h], hub and spokes z ∈ [0, hubH]. */
-export function spider(hubR: number, ringR: number, h: number, hubH: number, arms = 3): Shape3D {
-  const ring = makeCylinder(ringR, h).cut(makeCylinder(ringR - 3, h + 2, [0, 0, -1]));
-  let s: Shape3D = ring.fuse(makeCylinder(hubR, hubH));
-  for (let k = 0; k < arms; k++) { const a = (360 * k) / arms; s = s.fuse(makeBaseBox(ringR - 1, 5, hubH).translate([(ringR - 1) / 2, 0, 0]).rotate(a, [0, 0, 0], [0, 0, 1])); }
-  return s;
+/**
+ * Hollow tapered body: open bottom, top plate of thickness `top`, z ∈ [0, h]. Printed upright, so the plate's
+ * underside is a cone rising at about 40° from the wall to the mount hole (`holeR`, which the mount cuts through):
+ * no flat ceiling. Where the body is too low for that, the cone meets the floor and the lower wall gets thicker.
+ */
+export function hollowBody(rBottom: number, rTop: number, h: number, wall: number, top: number, holeR = 0): Shape3D {
+  const zt = h - top, s = SLOPE, k = (rTop - rBottom) / h, rw = (z: number) => rBottom - wall + k * z;
+  if (holeR >= rw(zt)) return revolveRZ([[rBottom - wall, 0], [rBottom, 0], [rTop, h], [0, h], [0, zt], [rw(zt), zt]]);
+  const zi = (holeR + zt * s - (rBottom - wall)) / (k + s); // cone meets the inner wall
+  return revolveRZ(zi > 0
+    ? [[rBottom - wall, 0], [rBottom, 0], [rTop, h], [0, h], [0, zt], [holeR, zt], [rw(zi), zi]]
+    : [[holeR + zt * s, 0], [rBottom, 0], [rTop, h], [0, h], [0, zt], [holeR, zt]]);
 }
 
 /** Washer (z ∈ [0, t]) with `n` square posts 3 mm wide at radius `postR`, `postH` tall above it. */

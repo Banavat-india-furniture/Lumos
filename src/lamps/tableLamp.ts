@@ -1,9 +1,9 @@
 import { makeCylinder, type Shape3D } from "replicad";
-import { applyFit, fit, fitHeight } from "../hardware/features";
+import { applyFit, fit, fitHeight, fitHoleR } from "../hardware/features";
 import { innerRadius, shadeMesh, shadeRadius, type ShadeParams } from "../shapes/shade";
 import { hollowBody, revolveRZ, shadeLoft } from "../shapes/solids";
-import { clearance, sleeveWall } from "../shapes/joint";
-import { baseFormOf, baseFormParams, bulbWarnings, floorWire, mountParts, mountSize, shadeParts, shadeParams, shadeStep } from "./common";
+import { clearance, SLOPE, sleeveWall, teardrop } from "../shapes/joint";
+import { baseFormOf, baseFormParams, bulbWarnings, floorWire, PLUG_LEAD, mountParts, mountSize, shadeParts, shadeParams, shadeStep } from "./common";
 import type { LampType, Params, Part, Pose, Vec3 } from "./types";
 import type { FitCtx } from "../hardware/library";
 
@@ -13,7 +13,6 @@ const spiderZ = (p: Params, ctx: FitCtx) => p.baseH - recess(p) + ctx.holder.dim
 
 const PLUG_L = 12; // how far the formed base's mount insert drops into the shell
 const NOTCH = { w: 12, h: 10 }; // cable arch in the shell's bottom edge
-const SOCKET_L = 15; // tripod leg socket depth
 
 const formed = (p: Params) => p.baseStyle === 1;
 const tripod = (p: Params) => p.baseStyle === 2;
@@ -38,9 +37,10 @@ function legRot(phi: number, beta: number): [number, number, number] {
 }
 function tripodGeom(p: Params, ctx: FitCtx) {
   const a = (p.legSplay * Math.PI) / 180, hubR = p.hubD / 2, legR = p.legD / 2, sockR = legR + ctx.printer.holeComp / 2;
-  const rs = hubR - sockR - 3, hubZ0 = p.baseH - p.hubH;
-  const L = hubZ0 / Math.cos(a) + SOCKET_L;
-  return { a, hubR, legR, sockR, rs, hubZ0, L };
+  // Leg sockets go right through the hub (a blind end would be a flat ceiling): leg tops finish flush with the hub top.
+  const rs = hubR - sockR - 3, hubZ0 = p.baseH - p.hubH, sl = p.hubH / Math.cos(a);
+  const L = hubZ0 / Math.cos(a) + sl;
+  return { a, hubR, legR, sockR, rs, hubZ0, L, sl };
 }
 
 export const tableLamp: LampType = {
@@ -58,7 +58,7 @@ export const tableLamp: LampType = {
     { group: "Base", key: "legSplay", label: "Leg splay", min: 0, max: 30, step: 0.5, default: 12, unit: "°", show: tripod },
     { group: "Base", key: "legD", label: "Leg Ø", min: 8, max: 40, step: 0.1, default: 18, unit: "mm", show: tripod },
     { group: "Base", key: "legKind", label: "Legs are", min: 0, max: 1, step: 1, default: 0, options: ["Printed", "Wooden dowels"], show: tripod },
-    { group: "Base", key: "hubD", label: "Hub Ø", min: 40, max: 250, step: 1, default: 100, unit: "mm", show: tripod },
+    { group: "Base", key: "hubD", label: "Hub Ø", min: 40, max: 250, step: 1, default: 105, unit: "mm", show: tripod },
     { group: "Base", key: "hubH", label: "Hub height", min: 18, max: 60, step: 0.5, default: 26, unit: "mm", show: tripod },
     ...baseFormParams(formed),
     ...shadeParams,
@@ -72,38 +72,41 @@ export const tableLamp: LampType = {
       if (rc && plugR - w < ctx.holder.dims.body / 2 + 1) throw new Error(`A sunk ${ctx.holder.label} needs the base's top opening Ø at least ${Math.ceil(ctx.holder.dims.body + 2 * (w + 1 + clearance(ctx) + p.baseWall))} mm`);
       // Local frame: shell rim at z = 0. Flange rests on the rim; a tube drops into the shell; the mount plate is at the tube top (flush) or sunk by `rc`.
       const L = Math.max(PLUG_L, rc), a = plugR - w;
+      // Under the mount plate: a cone from the mount hole out to the tube (prints without a flat ceiling), stopping at the tube's end.
+      const hr = Math.min(fitHoleR(ctx), a), zb = rc ? -rc : 0, zc = zb - (a - hr) / SLOPE;
+      const under: [number, number][] = zc >= -L ? [[0, zb], [hr, zb], [a, zc]] : [[0, zb], [hr, zb], [hr + (L + zb) * SLOPE, -L]];
       const outline: [number, number][] = rc
-        ? [[a, -L], [plugR, -L], [plugR, 0], [flangeR, 0], [flangeR, T], [a, T], [a, T - rc], [0, T - rc], [0, -rc], [a, -rc]]
-        : [[a, -L], [plugR, -L], [plugR, 0], [flangeR, 0], [flangeR, T], [0, T], [0, 0], [a, 0]];
+        ? [[a, -L], [plugR, -L], [plugR, 0], [flangeR, 0], [flangeR, T], [a, T], [a, T - rc], [0, T - rc], ...under]
+        : [[a, -L], [plugR, -L], [plugR, 0], [flangeR, 0], [flangeR, T], [0, T], ...under];
       const insert = applyFit(revolveRZ(outline), f, [0, 0, rc ? -rc : 0]).translate([0, 0, L]);
       return [{ name: "insert", shape: insert, pose: { at: [0, 0, shellH - L] } }, ...spider];
     }
     if (tripod(p)) {
       const g = tripodGeom(p, ctx);
-      if (f.radius > g.rs - g.sockR - 2) throw new Error(`${ctx.holder.label} mount needs a hub Ø of at least ${Math.ceil(2 * (f.radius + 2 * g.sockR + 5))} mm`);
-      if (p.hubH < SOCKET_L + p.topPlate + 1) throw new Error(`Hub is too low for the leg sockets: hub height at least ${Math.ceil(SOCKET_L + p.topPlate + 1)} mm`);
+      const inset = p.hubH * Math.tan(g.a); // sockets lean in towards the top
+      if (f.radius > g.rs - inset - g.sockR - 0.5) throw new Error(`${ctx.holder.label} mount needs a hub Ø of at least ${Math.ceil(2 * (f.radius + inset + 2 * g.sockR + 3.5))} mm`);
       if (g.hubZ0 < 20) throw new Error("Base is too low for its hub: height at least hub height + 20 mm");
       let hub: Shape3D = applyFit(makeCylinder(g.hubR, p.hubH), f, [0, 0, p.hubH - p.topPlate]);
       hub = hub.cut(makeCylinder((ctx.holder.dims.cable + ctx.printer.holeComp) / 2, p.hubH, [0, 0, -1]));
       const dir: [number, number, number] = [-Math.sin(g.a), 0, Math.cos(g.a)];
       for (let i = 0; i < p.legs; i++) {
-        const sock = makeCylinder(g.sockR, SOCKET_L + 2, [g.rs - dir[0] * 2, 0, -2], dir).rotate((360 * i) / p.legs, [0, 0, 0], [0, 0, 1]);
+        const sock = makeCylinder(g.sockR, g.sl + 4, [g.rs - dir[0] * 2, 0, -2], dir).rotate((360 * i) / p.legs, [0, 0, 0], [0, 0, 1]);
         hub = hub.cut(sock);
       }
       const parts: Part[] = [{ name: "hub", shape: hub, pose: { at: [0, 0, g.hubZ0] } as Pose }, ...spider];
       if (!p.legKind)
         for (let i = 0; i < p.legs; i++) {
-          const phi = (2 * Math.PI * i) / p.legs, S = [g.rs * Math.cos(phi) - Math.sin(g.a) * SOCKET_L * Math.cos(phi), g.rs * Math.sin(phi) - Math.sin(g.a) * SOCKET_L * Math.sin(phi), g.hubZ0 + Math.cos(g.a) * SOCKET_L];
+          const phi = (2 * Math.PI * i) / p.legs, S = [g.rs * Math.cos(phi) - Math.sin(g.a) * g.sl * Math.cos(phi), g.rs * Math.sin(phi) - Math.sin(g.a) * g.sl * Math.sin(phi), g.hubZ0 + Math.cos(g.a) * g.sl];
           const u = [-Math.sin(g.a) * Math.cos(phi), -Math.sin(g.a) * Math.sin(phi), Math.cos(g.a)];
-          const leg = revolveRZ([[0, 0], [g.legR * 0.75, 0], [g.legR - 0.15, g.L - SOCKET_L], [g.legR - 0.15, g.L], [0, g.L]]); // tapered, slip-fit top
+          const leg = revolveRZ([[0, 0], [g.legR * 0.75, 0], [g.legR - 0.15, g.L - g.sl], [g.legR - 0.15, g.L], [0, g.L]]); // tapered, slip-fit top
           parts.push({ name: `leg-${i + 1}`, shape: leg, pose: { at: [S[0] - g.L * u[0], S[1] - g.L * u[1], S[2] - g.L * u[2]], rot: legRot(phi, -g.a) } });
         }
       return parts;
     }
     const rb = p.baseBottomD / 2, rt = p.baseTopD / 2;
     if (f.radius > rt - p.baseWall - 1) throw new Error(`${ctx.holder.label} mount needs a base top Ø of at least ${Math.ceil(2 * (f.radius + p.baseWall + 1))} mm`);
-    let base = applyFit(hollowBody(rb, rt, p.baseH, p.baseWall, p.topPlate), f, [0, 0, p.baseH - p.topPlate]);
-    base = base.cut(makeCylinder(4 + ctx.printer.holeComp / 2, rb + 10, [0, 0, 3], [1, 0, 0])); // cable exit arch at the bottom edge
+    let base = applyFit(hollowBody(rb, rt, p.baseH, p.baseWall, p.topPlate, fitHoleR(ctx)), f, [0, 0, p.baseH - p.topPlate]);
+    base = base.cut(teardrop(4 + ctx.printer.holeComp / 2, rb + 10).translate([0, 0, 3])); // cable exit arch at the bottom edge
     return [{ name: "base", shape: base }, ...spider];
   },
   meshParts: (p, ctx) => [
@@ -119,7 +122,7 @@ export const tableLamp: LampType = {
   },
   assembly: (p, ctx) => {
     const seat: Vec3 = [0, 0, p.baseH - recess(p)];
-    return { seat, dir: [0, 0, 1], wire: floorWire(seat, tripod(p) ? p.hubD / 2 + p.baseH * Math.tan((p.legSplay * Math.PI) / 180) : Math.max(p.baseBottomD, p.baseTopD) / 2) };
+    return { seat, dir: [0, 0, 1], wire: floorWire(seat, tripod(p) ? p.hubD / 2 + p.baseH * Math.tan((p.legSplay * Math.PI) / 180) : Math.max(p.baseBottomD, p.baseTopD) / 2), lead: PLUG_LEAD };
   },
-  warn: (p, ctx) => [...bulbWarnings(p, ctx), ...(tripod(p) && p.legKind ? [`Cut ${p.legs} dowels Ø${p.legD} mm to ${tripodGeom(p, ctx).L.toFixed(1)} mm (${SOCKET_L} mm goes into the hub).`] : [])],
+  warn: (p, ctx) => [...bulbWarnings(p, ctx), ...(tripod(p) && p.legKind ? [`Cut ${p.legs} dowels Ø${p.legD} mm to ${tripodGeom(p, ctx).L.toFixed(1)} mm (${tripodGeom(p, ctx).sl.toFixed(1)} mm goes through the hub).`] : [])],
 };

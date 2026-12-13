@@ -3,7 +3,7 @@ import { BufferAttribute, BufferGeometry } from "three";
 import { zipSync } from "fflate";
 import { lampById, lampTypes } from "./lamps";
 import { defaults, maxOf, type Param, type Params, type Pose, type Vec3 } from "./lamps/types";
-import { bedFit, MIN_WALL, overhangs, thinWalls } from "./cad/printability";
+import { bedFit, MIN_OVERHANG_AREA, MIN_WALL, overhangs, thinWalls } from "./cad/printability";
 import { FILAMENTS } from "./catalogue/filaments";
 import { CataloguePanel } from "./catalogue/CataloguePanel";
 import type { ExportPart, PreviewPart } from "./cad/build";
@@ -16,6 +16,7 @@ import { Icon, type IconName } from "./ui/icons";
 import { MenuBar, type Menu } from "./ui/MenuBar";
 import { Dialog } from "./ui/Dialog";
 import { CAMERA_DEFAULT, TRANSLUCENT, Viewport, type CameraSettings, type Sel, type Shading, type Shown, type Tool, type View } from "./scene/Viewport";
+import { grams, hardwareList, meshVolume } from "./scene/bom";
 import { autosave, loadProject, loadSaved, MAX_PROJECT_BYTES, newDoc, newId, newLamp, saveProject, useHistory, validHw, type Doc, type HwState, type Lamp } from "./scene/doc";
 import type { Mesh } from "./shapes/shade";
 import { DIM_LABELS, HOLDERS, MOUNT_DIMS, MOUNT_LABELS, PRINTERS, type Dims, type FitCtx, type Mount } from "./hardware/library";
@@ -208,7 +209,7 @@ export default function App() {
     mount: hw.mount,
     printer: { ...PRINTERS.find((p) => p.id === hw.printerId)!, holeComp: hw.holeComp, bed: hw.bed },
   }), [hw, holder]);
-  const assemblyOf = (l: Lamp) => { try { return lampById(l.typeId).assembly?.(l.params, ctx); } catch { return undefined; } };
+  const assemblyOf = (l: Lamp) => { try { return lampById(l.typeId).assembly?.(l.params, ctx, designOf(l)); } catch { return undefined; } };
   const setDim = (k: keyof Dims, v: number) =>
     setHw({ ...hw, overrides: { ...hw.overrides, [holder.id]: { ...hw.overrides[holder.id], [k]: v } } });
 
@@ -402,7 +403,7 @@ export default function App() {
     ...thinWalls(type, params).map((w) => `Wall thinner than ${MIN_WALL} mm: ${w}`),
     ...parts.flatMap((q) => {
       const r = printOf(q), out: string[] = [];
-      if (r.area >= 1) out.push(`${q.name}: ${r.area >= 100 ? `${(r.area / 100).toFixed(1)} cm²` : `${r.area.toFixed(0)} mm²`} overhangs past 45° (shown red), may need support`);
+      if (r.area >= MIN_OVERHANG_AREA) out.push(`${q.name}: ${r.area >= 100 ? `${(r.area / 100).toFixed(1)} cm²` : `${r.area.toFixed(0)} mm²`} overhangs past 45° (shown red), may need support`);
       if (!bedFit([0, 0, 0, ...r.size], ctx.printer.bed).fits)
         out.push(`${q.name} is ${r.size.map((s) => Math.round(s)).join(" × ")} mm, bigger than the printer (${ctx.printer.bed.join(" × ")} mm)`);
       return out;
@@ -645,6 +646,22 @@ export default function App() {
     </>
   );
 
+  const asm = assemblyOf(act);
+  const printed = parts.map((q) => ({ name: q.name, size: size(q), g: grams(meshVolume(q.vertices, q.triangles) * q.scale[0] * q.scale[1] * q.scale[2]) }));
+  const bomTab = (
+    <>
+      <h4 className="bom-h">Printed parts</h4>
+      <table className="bom"><tbody>
+        {printed.map((r) => <tr key={r.name}><th>{r.name}</th><td>{r.size}</td><td>{r.g.toFixed(0)} g</td></tr>)}
+        {printed.length > 1 && <tr className="total"><th>Total PLA</th><td /><td>{printed.reduce((t, r) => t + r.g, 0).toFixed(0)} g</td></tr>}
+      </tbody></table>
+      <h4 className="bom-h">Hardware</h4>
+      <table className="bom"><tbody>
+        {hardwareList(asm, params, holder.label.split(" ")[0]).map(([n, q]) => <tr key={n}><th>{n}</th><td>{q}</td></tr>)}
+      </tbody></table>
+    </>
+  );
+
   const checksTab = (
     <>
       {allWarnings.length ? <ul className="checks">{allWarnings.map((w) => <li key={w}><Icon name="warn" /><span>{w}</span></li>)}</ul>
@@ -756,14 +773,15 @@ export default function App() {
 
       <Panel side="b" portrait={portrait} active={tabB} setActive={setTabB} size={sizes.b} collapsed={sizes.cb}
         resize={(b) => shell.set({ b })} toggle={() => shell.set({ cb: !sizes.cb })}
-        tabs={[{ id: "export", label: "Export", icon: "export" }, { id: "colours", label: "Colours", icon: "colours" }, { id: "checks", label: "Checks", icon: "checks", badge: allWarnings.length }]}>
+        tabs={[{ id: "export", label: "Export", icon: "export" }, { id: "colours", label: "Colours", icon: "colours" }, { id: "bom", label: "Parts list", icon: "scene" }, { id: "checks", label: "Checks", icon: "checks", badge: allWarnings.length }]}>
         {tabB === "export" && exportTab}
         {tabB === "colours" && coloursTab}
+        {tabB === "bom" && bomTab}
         {tabB === "checks" && checksTab}
       </Panel>
 
       <footer className="statusbar" role="status">
-        <span className={error ? "err" : undefined}>{error ? `Error: ${error.replace(/^Error: /, "")}` : note || status || "Ready"}</span>
+        <span className={error ? "err" : undefined}>{error ? `Error: ${error.replace(/^Error: /, "")}` : note || status || (mine ? "Ready" : "Building…")}</span>
         <span className="sb-mid">{act.name} · {parts.length} part{parts.length === 1 ? "" : "s"} · {doc.lamps.length} lamp{doc.lamps.length === 1 ? "" : "s"}</span>
         <span className="sb-right">
           {slice.on && sliceRange ? `Z ${Math.min(slice.z, sliceRange[1]).toFixed(1)} mm · layer ${sliceLayer} / ${layers} at ${LAYER} mm`

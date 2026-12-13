@@ -2,7 +2,6 @@
 // (not measured): pick a size, then calibrate with the sliders. Table-lamp heights are the overall lamp height.
 import { SIDES } from "../shapes/shade";
 import { lampById } from "../lamps";
-import { SPIDER_H } from "../lamps/common";
 import { defaults, type Params } from "../lamps/types";
 import { filament } from "./filaments";
 
@@ -41,7 +40,7 @@ function form(f: F, k: (s: string) => string, d: { end: string; open: string; bu
 const shadeF = (f: F) => form(f, (s) => `shade${s}`, { end: "shadeEndD", open: "shadeOpenD", bulge: "bulge", ribs: "ribs", depth: "ribDepth", twist: "twist" });
 const baseF = (f: F) => form(f, (s) => `base${s}`, { end: "baseBottomD", open: "baseTopD", bulge: "baseBulge", ribs: "baseRibs", depth: "baseRibDepth", twist: "baseTwist" });
 
-const HOLDER_TOP = 36 + SPIDER_H; // spider sits 0.6 × the E27 body length (60 mm) above the holder seat, the shade on top of it
+const HOLDER_TOP = 36; // the shade's spider sits 0.6 × the E27 body length (60 mm) above the holder seat
 type Sizes = [number, number, number?, number?];
 const sizes = ([S, M, L, XL]: Sizes) => ({ S, M, ...(L ? { L } : {}), ...(XL ? { XL } : {}) });
 

@@ -1,8 +1,20 @@
 import type { Pose, Vec3 } from "../lamps/types";
 
 /** Assembled centre of a part: its print-orientation box centre, turned by the pose (flip or Euler XYZ in degrees), then moved to `at`. */
-export function poseCenter(bbox: [number[], number[]], pose: Pose = {}): Vec3 {
-  let [x, y, z] = [0, 1, 2].map((i) => (bbox[0][i] + bbox[1][i]) / 2);
+export const poseCenter = (bbox: [number[], number[]], pose: Pose = {}): Vec3 => posePoint([0, 1, 2].map((i) => (bbox[0][i] + bbox[1][i]) / 2) as Vec3, pose);
+
+/** Assembled box of a part: its 8 print-orientation corners placed by the pose. */
+export function poseBox(bbox: [number[], number[]], pose: Pose = {}): [Vec3, Vec3] {
+  const lo: Vec3 = [Infinity, Infinity, Infinity], hi: Vec3 = [-Infinity, -Infinity, -Infinity];
+  for (let k = 0; k < 8; k++) {
+    const q = posePoint([bbox[k & 1][0], bbox[(k >> 1) & 1][1], bbox[k >> 2][2]], pose);
+    for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], q[i]); hi[i] = Math.max(hi[i], q[i]); }
+  }
+  return [lo, hi];
+}
+
+export function posePoint(v: Vec3, pose: Pose = {}): Vec3 {
+  let [x, y, z] = v;
   if (pose.rot) {
     const [a, b, c] = pose.rot.map((d) => (d * Math.PI) / 180);
     // three.js Euler "XYZ" is the matrix Rx·Ry·Rz: a vector turns about z first, then y, then x

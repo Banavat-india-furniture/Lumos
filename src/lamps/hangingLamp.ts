@@ -1,7 +1,7 @@
 import { makeCylinder, type Shape3D } from "replicad";
-import { applyFit, fit } from "../hardware/features";
+import { fit } from "../hardware/features";
 import { revolveRZ } from "../shapes/solids";
-import { bulbWarnings, mountParts, mountSize, shadeParts, shadeParams, shadeStep } from "./common";
+import { BOX_SLACK, bulbWarnings, mountParts, mountSize, shadeParts, shadeParams, shadeStep } from "./common";
 import type { LampType, Params, Vec3 } from "./types";
 import type { FitCtx } from "../hardware/library";
 
@@ -30,7 +30,9 @@ export const hangingLamp: LampType = {
     let canopy: Shape3D = revolveRZ([[0, 0], [R, 0], [R2, p.canopyH], [R2 - p.canopyWall, p.canopyH], [R - p.canopyWall, p.canopyPlate], [0, p.canopyPlate]]);
     const d = ctx.holder.dims;
     // Cable passes through a threaded nipple / cord grip when the holder uses one, else a plain hole.
-    canopy = d.nippleOD > 0 ? applyFit(canopy, fit({ ...ctx, mount: "nipple" }, p.canopyPlate)) : canopy.cut(makeCylinder((d.cable + c) / 2, p.canopyPlate + 2, [0, 0, -1]));
+    // The nut pocket faces into the canopy (turned over): it opens upward as printed, and the nut is reached from inside.
+    const nip = d.nippleOD > 0 ? fit({ ...ctx, mount: "nipple" }, p.canopyPlate).cut : undefined;
+    canopy = canopy.cut(nip ? nip.rotate(180, [0, 0, 0], [1, 0, 0]).translate([0, 0, p.canopyPlate]) : makeCylinder((d.cable + c) / 2, p.canopyPlate + 2, [0, 0, -1]));
     for (const x of [-p.screwSpacing / 2, p.screwSpacing / 2]) {
       if (Math.abs(x) + p.screwD > R - p.canopyWall - 1) throw new Error(`Bracket screws need a canopy Ø of at least ${Math.ceil(2 * (Math.abs(x) + p.screwD + p.canopyWall + 1))} mm`);
       canopy = canopy.cut(makeCylinder((p.screwD + c) / 2, p.canopyPlate + 2, [x, 0, -1]));
@@ -44,6 +46,6 @@ export const hangingLamp: LampType = {
   meshParts: (p, ctx) => shadeParts(p, ctx, [0, 0, p.shadeH], true),
   stepFor: shadeStep,
   warn: bulbWarnings,
-  assembly: (p, ctx) => { const seat: Vec3 = [0, 0, holderTopZ(p, ctx)]; return { seat, dir: [0, 0, -1], wire: [seat, [0, 0, canopyTop(p, ctx)]] }; },
+  assembly: (p, ctx) => { const seat: Vec3 = [0, 0, holderTopZ(p, ctx)]; return { seat, dir: [0, 0, -1], wire: [seat, [0, 0, canopyTop(p, ctx)]], lead: p.drop - Math.min(p.drop, 40) + BOX_SLACK }; },
   size: (p, ctx) => ({ canopy: [p.canopyD, p.canopyD, p.canopyH], ...mountSize(p, ctx) }),
 };
