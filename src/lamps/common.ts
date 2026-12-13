@@ -108,6 +108,9 @@ export const baseFormOf = (p: Params): ShadeParams => ({
   twist: p.baseTwist ?? 0, style: 1, wall: p.baseWall, ...formOf(p, baseKey),
 });
 
+/** Cable from the holder seat down the axis to the floor, out through the arch at +x. */
+export const floorWire = (seat: Vec3, outR: number): Vec3[] => [seat, [0, 0, 3], [outR + 100, 0, 3]];
+
 export const SPIDER_H = 8;
 const HUB_H = 4, WASHER_T = 3, CUP_T = 3, POST = 3;
 

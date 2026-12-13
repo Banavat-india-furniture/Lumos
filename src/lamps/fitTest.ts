@@ -15,6 +15,7 @@ export const fitTest: LampType = {
     const side = 2 * (f.radius + p.margin);
     return [{ name: "coupon", shape: applyFit(makeBaseBox(side, side, p.plate), f) }];
   },
+  assembly: (p) => ({ seat: [0, 0, p.plate], dir: [0, 0, 1], wire: [] }),
   size: (p, ctx) => {
     const side = 2 * (fitRadius(ctx) + p.margin);
     return { coupon: [side, side, p.plate + fitHeight(ctx)] };

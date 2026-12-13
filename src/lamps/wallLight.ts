@@ -80,5 +80,6 @@ export const wallLight: LampType = {
       { name: "cover", shape: cover, pose: { at: [0, -p.rimH - H, Z0], rot: [-90, 0, 0] } },
     ];
   },
+  assembly: (p) => { const z = p.bodyD / 2 + 10; return { seat: [0, -p.plateT, z], dir: [0, -1, 0], wire: [[0, -p.plateT, z], [0, 5, z]] }; },
   size: (p, ctx) => ({ body: [p.bodyD, p.bodyD, Math.max(p.rimH, p.plateT + fitHeight(ctx))], cover: [p.bodyD, p.bodyD, p.coverH + LIP_H] }),
 };

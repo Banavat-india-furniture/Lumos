@@ -3,7 +3,7 @@ import { applyFit, fit, fitHeight } from "../hardware/features";
 import { innerRadius, shadeMesh, shadeRadius, type ShadeParams } from "../shapes/shade";
 import { hollowBody, revolveRZ, shadeLoft } from "../shapes/solids";
 import { clearance, sleeveWall } from "../shapes/joint";
-import { baseFormOf, baseFormParams, bulbWarnings, mountParts, mountSize, shadeParts, shadeParams, shadeStep } from "./common";
+import { baseFormOf, baseFormParams, bulbWarnings, floorWire, mountParts, mountSize, shadeParts, shadeParams, shadeStep } from "./common";
 import type { LampType, Params, Part, Pose, Vec3 } from "./types";
 import type { FitCtx } from "../hardware/library";
 
@@ -116,6 +116,10 @@ export const tableLamp: LampType = {
     if (formed(p)) { const { flangeR } = insertDims(p, ctx); return { insert: [2 * flangeR, 2 * flangeR, Math.max(PLUG_L, recess(p)) + p.topPlate + fitHeight(ctx)], ...spider }; }
     if (tripod(p)) return { hub: [p.hubD, p.hubD, p.hubH + fitHeight(ctx)], ...spider, ...(p.legKind ? {} : Object.fromEntries(Array.from({ length: p.legs }, (_, i) => [`leg-${i + 1}`, [p.legD, p.legD, tripodGeom(p, ctx).L] as Vec3]))) };
     return { base: [w, w, p.baseH + fitHeight(ctx)], ...spider };
+  },
+  assembly: (p, ctx) => {
+    const seat: Vec3 = [0, 0, p.baseH - recess(p)];
+    return { seat, dir: [0, 0, 1], wire: floorWire(seat, tripod(p) ? p.hubD / 2 + p.baseH * Math.tan((p.legSplay * Math.PI) / 180) : Math.max(p.baseBottomD, p.baseTopD) / 2) };
   },
   warn: (p, ctx) => [...bulbWarnings(p, ctx), ...(tripod(p) && p.legKind ? [`Cut ${p.legs} dowels Ø${p.legD} mm to ${tripodGeom(p, ctx).L.toFixed(1)} mm (${SOCKET_L} mm goes into the hub).`] : [])],
 };

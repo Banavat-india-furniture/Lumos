@@ -3,7 +3,8 @@ import { applyFit, fit, fitHeight } from "../hardware/features";
 import type { FitCtx } from "../hardware/library";
 import { clearance, JOINT_L, sleeve, sleeveWall } from "../shapes/joint";
 import { hollowBody } from "../shapes/solids";
-import type { LampType, Params, Part } from "./types";
+import type { LampType, Params, Part, Vec3 } from "./types";
+import { floorWire } from "./common";
 
 const CAP_T = 3, PLUG_L = 8;
 const segments = (p: Params, ctx: FitCtx) => {
@@ -61,6 +62,7 @@ export const totemLamp: LampType = {
       { name: "cap", shape: cap, pose: { at: [0, 0, p.baseH + p.colH + CAP_T], flip: true } },
     ];
   },
+  assembly: (p) => { const seat: Vec3 = [0, 0, p.baseH]; return { seat, dir: [0, 0, 1], wire: floorWire(seat, p.baseD / 2) }; },
   size: (p, ctx) => {
     const { n, L } = segments(p, ctx);
     const s: Record<string, [number, number, number]> = { base: [p.baseD, p.baseD, p.baseH + Math.max(JOINT_L, fitHeight(ctx))], cap: [p.colD, p.colD, CAP_T + PLUG_L] };

@@ -1,10 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Canvas, useThree, type ThreeEvent } from "@react-three/fiber";
 import { Bounds, Html, OrbitControls, TransformControls, useBounds } from "@react-three/drei";
-import { BackSide, Box3, BufferAttribute, BufferGeometry, DoubleSide, FrontSide, Group, Mesh as TMesh, PerspectiveCamera, Plane, Vector3 } from "three";
+import { BackSide, Box3, Quaternion, BufferAttribute, BufferGeometry, DoubleSide, FrontSide, Group, Mesh as TMesh, PerspectiveCamera, Plane, Vector3 } from "three";
 import { look } from "../catalogue/filaments";
 import type { PreviewPart } from "../cad/build";
-import type { Pose, Vec3 } from "../lamps/types";
+import type { Assembly, Pose, Vec3 } from "../lamps/types";
+import type { Dims } from "../hardware/library";
+import { explode, poseCenter } from "./explode";
 import type { Lamp } from "./doc";
 
 export type Shown = PreviewPart & { scale: Vec3 };
@@ -80,24 +82,57 @@ function PartMesh({ part, colour, lampId, opacity, shading, selected, glow, clip
   );
 }
 
-/** One warm point light where the bulb sits: from the spider pose like the bulb check, else in the middle of the lamp's translucent parts. */
-function Bulb({ parts, bulb }: { parts: Shown[]; bulb: { d: number; l: number; len: number } }) {
+/** A see-through rod from a to b: the pieces of the hardware ghosts. Not pickable, never exported. */
+function Rod({ a, b, r, color, opacity }: { a: Vec3; b: Vec3; r: number; color: string; opacity: number }) {
+  const va = new Vector3(...a), d = new Vector3(...b).sub(va), len = d.length();
+  if (len < 1e-6) return null;
+  const q = new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), d.clone().normalize());
+  return (
+    <mesh position={va.addScaledVector(d, 0.5).toArray() as Vec3} quaternion={q} raycast={() => null}>
+      <cylinderGeometry args={[r, r, len, 32]} />
+      <meshStandardMaterial color={color} transparent opacity={opacity} depthWrite={false} roughness={0.5} />
+    </mesh>
+  );
+}
+
+const HOLDER = "#ffd23f", WIRE = "#2ecc71";
+const along = (o: Vec3, d: Vec3, t: number): Vec3 => [o[0] + d[0] * t, o[1] + d[1] * t, o[2] + d[2] * t];
+
+/** The bulb holder as it sits in the lamp, from the measured dims: body, skirt ring and threaded nipple. */
+function HolderGhost({ asm, dims }: { asm: Assembly; dims: Dims }) {
+  const { seat, dir } = asm, L = dims.length || 40, o = 0.45;
+  return (
+    <group>
+      <Rod a={seat} b={along(seat, dir, L)} r={(dims.body || 30) / 2} color={HOLDER} opacity={o} />
+      {dims.skirt > 0 && <Rod a={along(seat, dir, 0.6 * L - 2)} b={along(seat, dir, 0.6 * L + 2)} r={dims.skirt / 2} color={HOLDER} opacity={o} />}
+      {dims.nippleOD > 0 && <Rod a={along(seat, dir, -10)} b={seat} r={dims.nippleOD / 2} color={HOLDER} opacity={o} />}
+    </group>
+  );
+}
+
+function Wire({ pts }: { pts: Vec3[] }) {
+  return <group>{pts.slice(1).map((b, i) => <Rod key={i} a={pts[i]} b={b} r={3} color={WIRE} opacity={0.5} />)}</group>;
+}
+
+/** One warm point light where the bulb sits: in front of the holder when the lamp knows its assembly, else from the spider pose, else in the middle of the translucent parts. */
+function Bulb({ parts, bulb, fixed }: { parts: Shown[]; bulb: { d: number; l: number; len: number }; fixed?: Vec3 }) {
   const [at, setAt] = useState<Vec3 | null>(null);
   const self = useRef<Group>(null);
   useLayoutEffect(() => {
+    if (fixed) return setAt(fixed);
     const sp = parts.find((p) => p.name === "spider");
     if (sp) {
       const z0 = sp.pose?.at ?? [0, 0, 0], dir = sp.pose?.flip ? -1 : 1, off = 0.4 * bulb.len + bulb.l / 2;
       return setAt([z0[0], z0[1], z0[2] + dir * off]);
     }
-    const g = self.current?.parent;
+    const g = self.current?.parent?.parent; // the lamp group (the holder group in between sits at 0 without an assembly)
     if (!g) return;
     g.updateWorldMatrix(true, true);
     const box = new Box3();
     g.traverse((o) => { if (o instanceof TMesh && o.userData.part && (TRANSLUCENT.test(o.userData.part) || !parts.some((p) => TRANSLUCENT.test(p.name)))) box.expandByObject(o); });
     if (box.isEmpty()) return setAt(null);
     setAt(g.worldToLocal(box.getCenter(new Vector3())).toArray() as Vec3);
-  }, [parts, bulb.len, bulb.l]);
+  }, [parts, bulb.len, bulb.l, fixed?.[0], fixed?.[1], fixed?.[2]]); // eslint-disable-line react-hooks/exhaustive-deps
   const r = Math.max(4, (bulb.d || 30) / 2);
   return (
     <group ref={self} position={at ?? [0, 0, 0]} visible={!!at}>
@@ -160,6 +195,9 @@ export type ViewportProps = {
   view: View; fitKey: string; extras?: ReactNode;
   /** Overhanging faces of a part (print orientation), or nothing when the overlay is off. */
   overhangOf?: (part: Shown) => number[] | undefined;
+  /** Where the bulb holder and wire sit in a lamp, when its type knows. */
+  assemblyOf?: (l: Lamp) => Assembly | undefined;
+  dims: Dims; hardware: boolean; exploded: boolean;
 };
 
 export function Viewport(p: ViewportProps) {
@@ -192,15 +230,25 @@ export function Viewport(p: ViewportProps) {
 
   const lampNode = (l: Lamp) => {
     const parts = partsOf(l), isActive = l.id === active;
+    const asm = p.assemblyOf?.(l), L = p.dims.length || 40;
+    // Exploded: parts and the holder (with its bulb and wire) spread apart in stacking order.
+    const centres = parts.map((q) => poseCenter([0, 1].map((k) => q.bbox[k].map((v, i) => v * q.scale[i])) as [number[], number[]], q.pose));
+    if (asm) centres.push(along(asm.seat, asm.dir, L / 2));
+    const off = p.exploded ? explode(centres) : null;
+    const hwOff = (asm && off?.[parts.length]) || ([0, 0, 0] as Vec3);
+    const bulbAt = asm ? along(asm.seat, asm.dir, L + (bulb.l || 30) / 2) : undefined;
     const body = (
       <>
-        {parts.map((q) => {
+        {parts.map((q, k) => {
           const isSel = !!sel && sel.lamp === l.id && sel.part === q.name;
           const clip = [...(section.on ? [sectionPlane] : []), ...(sliceOn && isSel ? [slicePlane] : [])];
-          return <PartMesh key={q.name} part={q} lampId={l.id} colour={(TRANSLUCENT.test(q.name) ? l.params.shadeColour : l.params.baseColour) ?? 0}
-            opacity={shadeOpacity} shading={shading} selected={isSel && !sliceOn} glow={bulbs && TRANSLUCENT.test(q.name)} clip={clip} fade={sliceOn && !isSel} oh={p.overhangOf?.(q)} onPick={pick(l.id)} />;
+          return <group key={q.name} position={off?.[k] ?? [0, 0, 0]}><PartMesh part={q} lampId={l.id} colour={(TRANSLUCENT.test(q.name) ? l.params.shadeColour : l.params.baseColour) ?? 0}
+            opacity={shadeOpacity} shading={shading} selected={isSel && !sliceOn} glow={bulbs && TRANSLUCENT.test(q.name)} clip={clip} fade={sliceOn && !isSel} oh={p.overhangOf?.(q)} onPick={pick(l.id)} /></group>;
         })}
-        {bulbs && !sliceOn && <Bulb parts={parts} bulb={bulb} />}
+        <group position={hwOff}>
+          {asm && p.hardware && !sliceOn && <><HolderGhost asm={asm} dims={p.dims} />{asm.wire.length > 1 && <Wire pts={asm.wire} />}</>}
+          {bulbs && !sliceOn && <Bulb parts={parts} bulb={bulb} fixed={bulbAt} />}
+        </group>
         {isActive && extras}
       </>
     );

@@ -64,5 +64,9 @@ export const wallSconce: LampType = {
   meshParts: (p, ctx) => shadeParts(p, ctx, spiderAt(p, ctx), false),
   stepFor: shadeStep,
   warn: bulbWarnings,
+  assembly: (p) => {
+    const seat = holderTop(p), z = p.plateH / 2;
+    return { seat, dir: [0, 0, 1], wire: [seat, [0, seat[1], z], [0, 5, z]] };
+  },
   size: (p, ctx) => ({ bracket: [p.plateW, p.plateH + p.riserH, p.plateT + p.armL + p.armD + fitHeight(ctx)], ...mountSize(p, ctx) }),
 };

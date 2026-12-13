@@ -208,6 +208,7 @@ export default function App() {
     mount: hw.mount,
     printer: { ...PRINTERS.find((p) => p.id === hw.printerId)!, holeComp: hw.holeComp, bed: hw.bed },
   }), [hw, holder]);
+  const assemblyOf = (l: Lamp) => { try { return lampById(l.typeId).assembly?.(l.params, ctx); } catch { return undefined; } };
   const setDim = (k: keyof Dims, v: number) =>
     setHw({ ...hw, overrides: { ...hw.overrides, [holder.id]: { ...hw.overrides[holder.id], [k]: v } } });
 
@@ -368,6 +369,8 @@ export default function App() {
   const [tool, setTool] = useState<Tool>("select");
   const [bulbs, setBulbs] = useState(false);
   const [showOh, setShowOh] = useState(true);
+  const [showHw, setShowHw] = useState(true);
+  const [exploded, setExploded] = useState(false);
   const [section, setSection] = useState({ on: false, angle: 0, offset: 0 });
   const [slice, setSlice] = useState({ on: false, z: 0 });
   const [sliceRange, setSliceRange] = useState<[number, number] | null>(null);
@@ -446,6 +449,8 @@ export default function App() {
       { label: "Section view", keys: ["Shift+S"], run: () => setSection({ ...section, on: !section.on }), checked: section.on },
       { label: "Light bulbs on", keys: ["L"], run: () => setBulbs(!bulbs), checked: bulbs },
       { label: "Overhangs", keys: ["Shift+O"], run: () => setShowOh(!showOh), checked: showOh },
+      { label: "Hardware", keys: ["H"], run: () => setShowHw(!showHw), checked: showHw },
+      { label: "Exploded view", keys: ["E"], run: () => setExploded(!exploded), checked: exploded },
       "-",
       { label: "Tools panel", keys: ["T"], run: () => shell.set({ ca: !shell.sizes.ca }), checked: !shell.sizes.ca },
       { label: "Output panel", keys: ["N"], run: () => shell.set({ cb: !shell.sizes.cb }), checked: !shell.sizes.cb },
@@ -713,6 +718,8 @@ export default function App() {
             <button className="icon-btn" aria-pressed={section.on} onClick={() => setSection({ ...section, on: !section.on })} title="Section view (Shift+S)" aria-label="Section view"><Icon name="section" /></button>
             <button className="icon-btn bulb" aria-pressed={bulbs} onClick={() => setBulbs(!bulbs)} title="Light bulbs (L)" aria-label="Light bulbs"><Icon name="bulb" /></button>
             <button className="icon-btn" aria-pressed={showOh} onClick={() => setShowOh(!showOh)} title="Overhangs past 45° (Shift+O)" aria-label="Overhangs"><Icon name="overhang" /></button>
+            <button className="icon-btn" aria-pressed={showHw} onClick={() => setShowHw(!showHw)} title="Bulb holder and wire (H)" aria-label="Bulb holder and wire"><Icon name="hardware" /></button>
+            <button className="icon-btn" aria-pressed={exploded} onClick={() => setExploded(!exploded)} title="Exploded view (E)" aria-label="Exploded view"><Icon name="explode" /></button>
           </div>
           {section.on && (
             <div className="seg fields" role="group" aria-label="Section plane">
@@ -728,7 +735,8 @@ export default function App() {
               bulbs={bulbs} bulb={{ d: ctx.holder.dims.bulbD ?? 0, l: ctx.holder.dims.bulbL ?? 0, len: ctx.holder.dims.length ?? 0 }}
               section={section} slice={slice} tool={tool} sel={sel} select={(s, lamp) => { setSel(s); if (lamp) activate(lamp); }} place={place}
               measure={measure} addMeasure={(q) => setMeasure((m) => (m.length >= 2 ? [q] : [...m, q]))} onSliceRange={onSliceRange}
-              overhangOf={showOh ? (q) => printOf(q).faces : undefined} view={view} fitKey={`${act.id}|${typeId}|${hw.holderId}|${hw.mount}|${refit}`}
+              overhangOf={showOh ? (q) => printOf(q).faces : undefined} view={view} fitKey={`${act.id}|${typeId}|${hw.holderId}|${hw.mount}|${exploded}|${refit}`}
+              assemblyOf={assemblyOf} dims={ctx.holder.dims} hardware={showHw} exploded={exploded}
               extras={<>
                 {isDesigner && design.find((f) => f.id === selected) && <Ghost f={design.find((f) => f.id === selected)!} ctx={ctx} />}
                 {overlay && <SampleGhost mesh={overlay} pose={meshParts.parts.find((p) => p.name === "shade")?.pose ?? {}} />}

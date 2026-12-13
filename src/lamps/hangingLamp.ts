@@ -2,7 +2,13 @@ import { makeCylinder, type Shape3D } from "replicad";
 import { applyFit, fit } from "../hardware/features";
 import { revolveRZ } from "../shapes/solids";
 import { bulbWarnings, mountParts, mountSize, shadeParts, shadeParams, shadeStep } from "./common";
-import type { LampType } from "./types";
+import type { LampType, Params, Vec3 } from "./types";
+import type { FitCtx } from "../hardware/library";
+
+/** Holder's cable end: the shade's mount anchor is 0.6 × the holder length below it. */
+const holderTopZ = (p: Params, ctx: FitCtx) => p.shadeH + 0.6 * ctx.holder.dims.length;
+/** The preview keeps the canopy just above the holder so both stay in view; `drop` is the cable length to cut. */
+const canopyTop = (p: Params, ctx: FitCtx) => holderTopZ(p, ctx) + Math.min(p.drop, 40) + p.canopyH;
 
 // Pendant: canopy on the ceiling, cable drop, shade hanging from the holder by its spider (spider end up).
 export const hangingLamp: LampType = {
@@ -29,7 +35,7 @@ export const hangingLamp: LampType = {
       if (Math.abs(x) + p.screwD > R - p.canopyWall - 1) throw new Error(`Bracket screws need a canopy Ø of at least ${Math.ceil(2 * (Math.abs(x) + p.screwD + p.canopyWall + 1))} mm`);
       canopy = canopy.cut(makeCylinder((p.screwD + c) / 2, p.canopyPlate + 2, [x, 0, -1]));
     }
-    const top = p.shadeH + p.drop + p.canopyH;
+    const top = canopyTop(p, ctx);
     return [
       { name: "canopy", shape: canopy, pose: { at: [0, 0, top], flip: true } },
       ...mountParts(p, ctx, [0, 0, p.shadeH], true),
@@ -38,5 +44,6 @@ export const hangingLamp: LampType = {
   meshParts: (p, ctx) => shadeParts(p, ctx, [0, 0, p.shadeH], true),
   stepFor: shadeStep,
   warn: bulbWarnings,
+  assembly: (p, ctx) => { const seat: Vec3 = [0, 0, holderTopZ(p, ctx)]; return { seat, dir: [0, 0, -1], wire: [seat, [0, 0, canopyTop(p, ctx)]] }; },
   size: (p, ctx) => ({ canopy: [p.canopyD, p.canopyD, p.canopyH], ...mountSize(p, ctx) }),
 };

@@ -46,6 +46,9 @@ Shade mounts and printing (`src/lamps/common.ts`, `src/shapes/shade.ts`, `src/ca
   - faces past 45° (also shown red in the view; toggle with `Shift+O`);
   - walls under 0.6 mm;
   - parts bigger than the build volume.
+- **Assembly in the view.** The bulb holder shows in transparent yellow, built from the measured holder sizes, and the wire in transparent green, along its route through the lamp. Neither is printed or exported. Toggle both with `H`.
+- **Exploded view** (`E`, or the header button). Parts, holder and wire spread apart in stacking order: up for standing and hanging lamps, out from the wall for the wall light. Sliders, selection, section, slicer and export keep working while it is on.
+- **Compact pendant.** The hanging lamp's canopy is drawn just above the holder, so canopy and shade stay in view together. "Cable drop" is still the length of cable to cut.
 
 : all 72 Lumonex 2026 designs (LX-01 to LX-72) are presets in S/M/L/XL sizes, with filament preview colours.
 - Proportions were matched by eye from the catalogue photos.

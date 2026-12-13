@@ -13,6 +13,8 @@ export type Vec3 = [number, number, number];
 export type Pose = { at?: Vec3; flip?: boolean; rot?: Vec3 /* degrees, overrides flip */ };
 export type Part = { name: string; shape: Shape3D; pose?: Pose };
 export type MeshPart = { name: string; mesh: Mesh; pose?: Pose };
+/** Bought hardware in the assembled lamp (lamp frame): holder cable end `seat`, axis `dir` towards the bulb, cable path `wire`. */
+export type Assembly = { seat: Vec3; dir: Vec3; wire: Vec3[] };
 
 export type LampType = {
   id: string;
@@ -28,6 +30,8 @@ export type LampType = {
   size?: (p: Params, ctx: FitCtx) => Record<string, Vec3>;
   /** Fit problems that don't stop the build (shown under the view). */
   warn?: (p: Params, ctx: FitCtx) => string[];
+  /** Where the holder and cable go (preview only, never exported). */
+  assembly?: (p: Params, ctx: FitCtx) => Assembly;
 };
 
 export const defaults = (t: LampType): Params => Object.fromEntries(t.params.map((p) => [p.key, p.default]));

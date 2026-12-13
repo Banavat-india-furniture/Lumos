@@ -295,3 +295,21 @@ test.each(shaded.flatMap((id) => ["E27", "GU10"].flatMap((h) => [0, 1, 2, 3].map
   },
   60_000,
 );
+
+test.each(lampTypes.filter((t) => t.assembly).map((t) => t.id))("%s: holder seat, axis and wire are finite", (id) => {
+  const t = lampTypes.find((x) => x.id === id)!;
+  for (const p of variants(t)) {
+    const a = t.assembly!(p, defaultCtx());
+    for (const v of [a.seat, a.dir, ...a.wire]) expect(v.every(Number.isFinite), JSON.stringify(v)).toBe(true);
+    expect(Math.hypot(...a.dir)).toBeCloseTo(1, 6);
+  }
+});
+
+test("pendant preview keeps the canopy right above the holder, whatever the cable drop", () => {
+  const t = lampTypes.find((x) => x.id === "hanging-lamp")!;
+  const ctx = defaultCtx(), p = { ...defaults(t), drop: 2000 };
+  const top = buildLamp("hanging-lamp", p, ctx).find((q) => q.name === "canopy")!.pose!.at![2];
+  const holderTop = t.assembly!(p, ctx).seat[2];
+  expect(top - p.canopyH - holderTop).toBeGreaterThan(0); // canopy rim (flipped, rim lowest) clears the holder
+  expect(top - p.canopyH - holderTop).toBeLessThanOrEqual(40);
+});

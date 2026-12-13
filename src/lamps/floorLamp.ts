@@ -3,8 +3,8 @@ import { applyFit, fit, fitHeight, fitRadius } from "../hardware/features";
 import type { FitCtx } from "../hardware/library";
 import { JOINT_L, sleeve, sleeveWall, clearance } from "../shapes/joint";
 import { hollowBody } from "../shapes/solids";
-import { bulbWarnings, mountParts, mountSize, shadeParts, shadeParams, shadeStep } from "./common";
-import type { LampType, Params, Part } from "./types";
+import { bulbWarnings, floorWire, mountParts, mountSize, shadeParts, shadeParams, shadeStep } from "./common";
+import type { LampType, Params, Part, Vec3 } from "./types";
 
 // Stem pieces are cut to fit the printer; each piece ends in a sleeve that slides into the next one's bore.
 const segments = (p: Params, ctx: FitCtx) => {
@@ -64,6 +64,7 @@ export const floorLamp: LampType = {
   meshParts: (p, ctx) => shadeParts(p, ctx, [0, 0, spiderZ(p, ctx)], false),
   stepFor: shadeStep,
   warn: bulbWarnings,
+  assembly: (p) => { const seat: Vec3 = [0, 0, headTop(p)]; return { seat, dir: [0, 0, 1], wire: floorWire(seat, p.baseD / 2) }; },
   size: (p, ctx) => {
     const { n, L } = segments(p, ctx);
     const hd = 2 * headR(p, { radius: fitRadius(ctx) });
